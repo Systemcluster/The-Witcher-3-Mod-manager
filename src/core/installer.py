@@ -85,6 +85,9 @@ class Installer:
             mod.nativefiles = []
 
             mod.date = strftime("%Y-%m-%d %H:%M:%S", gmtime())
+            # capture Nexus metadata from the original download name before the
+            # mod name setter strips the "-<modid>-<version>-<timestamp>" suffix
+            mod.applyNexusFilename(modname)
             mod.name = modname
             if not Mod.formatName(mod.name):
                 raise ValueError('Mod name must not be empty')
@@ -286,6 +289,17 @@ class Installer:
                     installed.nativefiles = mod.nativefiles
                     installed.inputsettings = mod.inputsettings
                     installed.readmes = mod.readmes
+                    # refresh Nexus metadata when reinstalling/updating a mod
+                    if mod.modid:
+                        installed.modid = mod.modid
+                    if mod.version:
+                        installed.version = mod.version
+                    if mod.filetime:
+                        installed.filetime = mod.filetime
+                    # a freshly installed archive is now the current version
+                    installed.latestversion = ''
+                    installed.latestfiletime = ''
+                    installed.updatechecked = False
                     exists = True
                     break
             if not exists:

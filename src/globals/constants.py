@@ -23,3 +23,9 @@ AUTHORS_MAIL = [
 
 URL_WEB = "https://www.nexusmods.com/witcher3/mods/2678"
 URL_GIT = "https://github.com/Systemcluster/The-Witcher-3-Mod-manager.git"
+
+# Nexus Mods integration (used by the mod update checker)
+NEXUS_GAME_DOMAIN = "witcher3"
+NEXUS_API_BASE = "https://api.nexusmods.com/v1"
+URL_NEXUS_MOD = "https://www.nexusmods.com/witcher3/mods/"
+URL_NEXUS_API_KEY = "https://www.nexusmods.com/users/myaccount?tab=api"

@@ -12,13 +12,14 @@ from PySide6.QtWidgets import QMessageBox
 from src.domain.key import Key
 from src.domain.usersetting import Usersetting
 from src.globals import data
-from src.globals.constants import translate
+from src.globals.constants import URL_NEXUS_MOD, translate
 from src.gui.alerts import MessageRebindKeys
 from src.util.util import (
     CaseSensitiveConfigParser,
     atomicWrite,
     checkInstalledPath,
     checkNativeFilePath,
+    compareVersions,
     detectEncoding,
     getDlcFileRenames,
     renameInstalledPath,
@@ -35,6 +36,16 @@ class Mod:
     date: str = ''
     source: str = ''
 
+    # Nexus Mods metadata, used by the update checker.
+    # modid/version/filetime describe the installed version (parsed from the
+    # downloaded archive name); latestversion/latestfiletime hold the most
+    # recent values reported by the Nexus API on the last update check.
+    modid: str = ''
+    version: str = ''
+    filetime: str = ''
+    latestversion: str = ''
+    latestfiletime: str = ''
+
     files: List[str] = field(default_factory=list)
     dlcs: List[str] = field(default_factory=list)
     menus: List[str] = field(default_factory=list)
@@ -48,6 +59,72 @@ class Mod:
 
     def __post_init__(self):
         self.date = strftime("%Y-%m-%d %H:%M:%S", gmtime())
+        # runtime-only: set to True once the online update check has run this
+        # session, so the UI can tell "no update" apart from "not yet checked"
+        self.updatechecked = False
+        self.updateerror = ''
+
+    @staticmethod
+    def parseNexusFilename(filename: str) -> Tuple[str, str, str]:
+        '''Extracts (mod id, version, upload timestamp) from a Nexus archive name.
+
+        Nexus download names follow ``Name-<modid>-<version>-<timestamp>.<ext>``
+        where the version has its dots replaced by dashes and the timestamp is a
+        unix epoch. Returns empty strings for any part that cannot be detected.'''
+        if not filename:
+            return '', '', ''
+        name = path.basename(filename)
+        name = re.sub(r"\.(zip|rar|7z)$", '', name, flags=re.IGNORECASE)
+        # Name-<modid>-<version>-<timestamp> (version present)
+        match = re.search(r"-(\d+)-(.+?)-(\d{9,13})$", name)
+        if match:
+            modid, version, filetime = match.group(1), match.group(2), match.group(3)
+            return modid, version.replace('-', '.').strip('.'), filetime
+        # Name-<modid>-<timestamp> (no version segment)
+        match = re.search(r"-(\d+)-(\d{9,13})$", name)
+        if match:
+            return match.group(1), '', match.group(2)
+        # Name-<modid> (bare mod id, e.g. manually trimmed names)
+        match = re.search(r"-(\d+)$", name)
+        if match:
+            return match.group(1), '', ''
+        return '', '', ''
+
+    def applyNexusFilename(self, filename: str) -> None:
+        '''Populates the Nexus metadata from a downloaded archive file name.'''
+        modid, version, filetime = self.parseNexusFilename(filename)
+        if modid:
+            self.modid = modid
+        if version:
+            self.version = version
+        if filetime:
+            self.filetime = filetime
+
+    @property
+    def nexusurl(self) -> str:
+        '''Link to the mod's Nexus Mods page, if the mod id is known.'''
+        if not self.modid:
+            return ''
+        return URL_NEXUS_MOD + self.modid
+
+    @property
+    def updateavailable(self) -> bool:
+        '''Whether the last update check found a newer version on Nexus.'''
+        if not self.modid or not (self.latestversion or self.latestfiletime):
+            return False
+        if self.latestversion and self.version:
+            comparison = compareVersions(self.version, self.latestversion)
+            if comparison != 0:
+                return comparison > 0
+        if self.latestfiletime and self.filetime:
+            try:
+                return int(self.latestfiletime) > int(self.filetime) + 60
+            except ValueError:
+                return False
+        # only a latest version is known (nothing to compare the install against)
+        if self.latestversion and not self.version:
+            return False
+        return False
 
     @property
     def name(self) -> str:
@@ -533,6 +610,15 @@ class Mod:
             + self.priority
             + "\n"
         )
+        if self.modid:
+            string += translate("MOD", "NEXUS MOD ID: ") + str(self.modid) + "\n"
+        if self.version:
+            string += translate("MOD", "VERSION: ") + str(self.version) + "\n"
+        if self.latestversion:
+            string += translate("MOD", "LATEST VERSION: ") + str(self.latestversion)
+            if self.updateavailable:
+                string += " " + translate("MOD", "(update available)")
+            string += "\n"
         if self.files:
             string += "\n" + translate("MOD", "DATA:") + "\n"
             for file in iter(self.files):

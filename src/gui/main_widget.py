@@ -34,6 +34,7 @@ from PySide6.QtWidgets import (
     QPushButton,
     QSizePolicy,
     QSplitter,
+    QStyle,
     QTextEdit,
     QToolBar,
     QTreeWidget,
@@ -45,8 +46,9 @@ from watchdog.observers import Observer
 
 from src.core.installer import Installer
 from src.core.model import Model
+from src.core.updater import UpdateCheckWorker
 from src.globals import data
-from src.globals.constants import TITLE, URL_GIT, URL_WEB, translate
+from src.globals.constants import TITLE, URL_GIT, URL_NEXUS_API_KEY, URL_WEB, translate
 from src.gui.alerts import (
     MessageAlertIncompleteInstallation,
     MessageAlertScript,
@@ -114,6 +116,10 @@ class CustomMainWidget(QWidget):
         self.model = model
         self.searchString = ""
 
+        # Nexus update checker state
+        self.updateWorker: UpdateCheckWorker | None = None
+        self.updateIcon = self.style().standardIcon(QStyle.StandardPixmap.SP_MessageBoxWarning)
+
         self.modsSettingsWatcher = ModsSettingsWatcher()
         # connect to a method so the refresh always runs on the GUI thread
         self.modsSettingsWatcher.refresh.connect(self.onModsSettingsChanged)
@@ -123,6 +129,7 @@ class CustomMainWidget(QWidget):
         if app is None:
             raise RuntimeError("Application has not been initialized")
         app.aboutToQuit.connect(self.modsSettingsWatcher.stop)
+        app.aboutToQuit.connect(self.stopUpdateCheck)
 
         self.setupMainWindow()
         self.setupUI()
@@ -148,6 +155,9 @@ class CustomMainWidget(QWidget):
 
         self.actionAlert_to_run_Script_Merger.setChecked(data.getConfig().allowpopups == "1")
         self.actionUseNativeFileDialogs.setChecked(data.getConfig().get("SETTINGS", "usenativedialog", "1") == "1")
+        self.actionCheckForUpdates.setChecked(data.getConfig().checkforupdates == "1")
+
+        self.maybeAutoCheckUpdates()
 
     @debounceGui(200)
     def onResize(self):
@@ -348,6 +358,11 @@ class CustomMainWidget(QWidget):
         self.actionGitHub.triggered.connect(lambda: openUrl(URL_GIT))
         self.actionAlert_to_run_Script_Merger.triggered.connect(self.alertPopupChanged)
         self.actionUseNativeFileDialogs.triggered.connect(self.nativeFileDialogsChanged)
+        self.actionCheckForUpdates.triggered.connect(self.checkForUpdatesChanged)
+        self.actionSetNexusApiKey.triggered.connect(self.setNexusApiKey)
+        self.actionCheckUpdatesNow.triggered.connect(lambda: self.startUpdateCheck(manual=True))
+        self.actionOpenNexusPage.triggered.connect(self.openNexusPage)
+        self.actionSetNexusModId.triggered.connect(self.setNexusModId)
         self.actionChange_Game_Path.triggered.connect(self.changeGamePath)
         self.actionChange_Script_Merger_Path.triggered.connect(self.changeScriptMergerPath)
         self.actionClearOutput.triggered.connect(self.clear)
@@ -475,6 +490,8 @@ class CustomMainWidget(QWidget):
         menu.addAction(self.actionUnsetPriority)
         menu.addSeparator()
         menu.addAction(self.actionOpenFolder)
+        menu.addAction(self.actionOpenNexusPage)
+        menu.addAction(self.actionSetNexusModId)
         menu.addSeparator()
         menu.addAction(self.actionRename)
         menu.addAction(self.actionReinstall_Mods)
@@ -728,6 +745,188 @@ class CustomMainWidget(QWidget):
             data.getConfig().set("SETTINGS", "usenativedialog", "1")
         else:
             data.getConfig().set("SETTINGS", "usenativedialog", "0")
+
+    # --- Nexus mod update checking ---
+
+    def checkForUpdatesChanged(self):
+        '''Enables or disables the Nexus mod update checker from the Settings menu'''
+        enabled = self.actionCheckForUpdates.isChecked()
+        data.getConfig().checkforupdates = "1" if enabled else "0"
+        data.getConfig().write_config()
+        if enabled:
+            if not data.getConfig().nexusapikey:
+                answer = QMessageBox.question(
+                    self,
+                    translate("MainWindow", "Nexus API Key"),
+                    translate(
+                        "MainWindow",
+                        "Checking for mod updates needs a personal Nexus Mods API key.\nDo you want to set it now?",
+                    ),
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                    QMessageBox.StandardButton.Yes,
+                )
+                if answer == QMessageBox.StandardButton.Yes:
+                    self.setNexusApiKey()
+            self.refreshList()
+            self.startUpdateCheck(manual=False)
+        else:
+            self.stopUpdateCheck()
+            self.refreshList()
+
+    def setNexusApiKey(self):
+        '''Prompts the user for their personal Nexus Mods API key and stores it'''
+        current = data.getConfig().nexusapikey
+        key, ok = QInputDialog.getText(
+            self,
+            translate("MainWindow", "Nexus API Key"),
+            translate("MainWindow", "Paste your personal Nexus Mods API key.")
+            + "\n"
+            + translate("MainWindow", "You can create one at:")
+            + "\n"
+            + URL_NEXUS_API_KEY,
+            QLineEdit.EchoMode.Normal,
+            current,
+        )
+        if ok:
+            data.getConfig().nexusapikey = key.strip()
+            data.getConfig().write_config()
+            if key.strip():
+                self.output(translate("MainWindow", "Nexus API key saved."))
+            else:
+                self.output(translate("MainWindow", "Nexus API key cleared."))
+
+    def maybeAutoCheckUpdates(self):
+        '''Runs an update check on startup when the feature and a key are set'''
+        if data.getConfig().checkforupdates == "1" and data.getConfig().nexusapikey:
+            self.startUpdateCheck(manual=False)
+
+    def startUpdateCheck(self, manual=False):
+        '''Starts a background check of installed Nexus mods for newer versions'''
+        if self.updateWorker is not None and self.updateWorker.isRunning():
+            if manual:
+                self.output(translate("MainWindow", "An update check is already running."))
+            return
+        apikey = data.getConfig().nexusapikey
+        if not apikey:
+            if manual:
+                self.setNexusApiKey()
+                apikey = data.getConfig().nexusapikey
+            if not apikey:
+                if manual:
+                    self.output(
+                        translate(
+                            "MainWindow",
+                            "No Nexus API key set. Set one from Settings > Mod Updates.",
+                        )
+                    )
+                return
+        mods = [mod for mod in self.model.all() if mod.modid]
+        if not mods:
+            if manual:
+                self.output(
+                    translate(
+                        "MainWindow",
+                        "No installed mods have a known Nexus mod id. "
+                        "Reinstall them from their Nexus download, or set the id manually.",
+                    )
+                )
+            return
+        self.output(
+            translate("MainWindow", "Checking") + f" {len(mods)} " + translate("MainWindow", "mods for updates...")
+        )
+        self.updateWorker = UpdateCheckWorker(mods, apikey)
+        self.updateWorker.progress.connect(self.onUpdateCheckProgress)
+        self.updateWorker.modChecked.connect(self.onModUpdateChecked)
+        self.updateWorker.done.connect(self.onUpdateCheckDone)
+        self.updateWorker.start()
+
+    def stopUpdateCheck(self):
+        '''Cancels a running update check and waits for the worker to finish'''
+        if self.updateWorker is not None and self.updateWorker.isRunning():
+            self.updateWorker.cancel()
+            self.updateWorker.wait(3000)
+
+    def onUpdateCheckProgress(self, current, total):
+        '''Updates the progress bar while checking for updates'''
+        if total:
+            self.setProgress(100 * current / total)
+
+    def onModUpdateChecked(self, mod, success, message):
+        '''Reports the result of checking a single mod'''
+        if not success:
+            self.output(translate("MainWindow", "Update check failed for") + f" '{mod.name}': {message}")
+        elif mod.updateavailable:
+            self.output(
+                "> "
+                + mod.name
+                + ": "
+                + translate("MainWindow", "update available")
+                + f" ({mod.version or '?'} → {mod.latestversion or '?'})"
+            )
+
+    def onUpdateCheckDone(self, checked, updates, errors):
+        '''Finalizes an update check: persists results and refreshes the list'''
+        self.setProgress(0)
+        self.model.write()
+        self.refreshList()
+        self.output(
+            "> "
+            + translate("MainWindow", "Update check finished")
+            + ": "
+            + f"{checked} "
+            + translate("MainWindow", "checked")
+            + f", {updates} "
+            + translate("MainWindow", "with updates")
+            + (f", {errors} " + translate("MainWindow", "errors") if errors else "")
+        )
+
+    def openNexusPage(self):
+        '''Opens the Nexus Mods page for the selected mods'''
+        selected = self.getSelectedMods()
+        if not selected:
+            return
+        for modname in selected:
+            mod = self.model.get(modname)
+            if mod.nexusurl:
+                openUrl(mod.nexusurl)
+            else:
+                self.output(
+                    translate("MainWindow", "No Nexus mod id known for")
+                    + f" '{modname}'. "
+                    + translate("MainWindow", "You can set it with 'Set Nexus Mod ID'.")
+                )
+
+    def setNexusModId(self):
+        '''Lets the user assign a Nexus mod id to the selected mods manually'''
+        selected = self.getSelectedMods()
+        if not selected:
+            return
+        changed = False
+        for modname in selected:
+            mod = self.model.get(modname)
+            text, ok = QInputDialog.getText(
+                self,
+                translate("MainWindow", "Set Nexus Mod ID") + " - " + modname,
+                translate("MainWindow", "Enter the Nexus mod id (the number in the mod's URL) or paste the URL:"),
+                QLineEdit.EchoMode.Normal,
+                mod.modid or "",
+            )
+            if not ok:
+                continue
+            value = text.strip()
+            if "/mods/" in value:
+                value = value.rsplit("/mods/", 1)[1]
+            value = value.split("?")[0].split("/")[0].strip()
+            digits = "".join(character for character in value if character.isdigit())
+            mod.modid = digits
+            # a manual id means the stored "latest" values no longer apply
+            mod.latestversion = ''
+            mod.latestfiletime = ''
+            mod.updatechecked = False
+            changed = True
+        if changed:
+            self.model.write()
+            self.refreshList()
 
     def changeLanguage(self, language):
         '''Triggered when language is changed. Saves the change and restarts the program'''
@@ -1113,6 +1312,7 @@ class CustomMainWidget(QWidget):
                     userstr,
                     modsize,
                     mod.date,
+                    mod,
                 )
                 if mod.nativefiles:
                     item.setToolTip(1, translate("MainWindow", "Native files:") + "\n" + "\n".join(mod.nativefiles))
@@ -1186,6 +1386,7 @@ class CustomMainWidget(QWidget):
         settings,
         size,
         date,
+        mod=None,
     ):
         '''Adds mod data to the list'''
         if data_ == 0:
@@ -1247,6 +1448,17 @@ class CustomMainWidget(QWidget):
             item.setCheckState(0, Qt.CheckState.Checked)
         else:
             item.setCheckState(0, Qt.CheckState.Unchecked)
+        if mod is not None and data.getConfig().checkforupdates == "1" and mod.updateavailable:
+            item.setIcon(1, self.updateIcon)
+            latest = mod.latestversion or translate("MainWindow", "newer version")
+            current = mod.version or translate("MainWindow", "unknown")
+            tooltip = (
+                translate("MainWindow", "Update available on Nexus")
+                + f": {current} → {latest}"
+                + "\n"
+                + translate("MainWindow", "Right-click and choose 'Open Nexus Page' to download it.")
+            )
+            item.setToolTip(1, tooltip)
         self.treeWidget.addTopLevelItem(item)
         return item
 
@@ -1398,6 +1610,22 @@ class CustomMainWidget(QWidget):
         self.actionUseNativeFileDialogs.setCheckable(True)
         self.actionUseNativeFileDialogs.setObjectName("actionUseNativeFileDialogs")
 
+        self.actionCheckForUpdates = QAction(self.mainWindow)
+        self.actionCheckForUpdates.setCheckable(True)
+        self.actionCheckForUpdates.setObjectName("actionCheckForUpdates")
+
+        self.actionSetNexusApiKey = QAction(self.mainWindow)
+        self.actionSetNexusApiKey.setObjectName("actionSetNexusApiKey")
+
+        self.actionCheckUpdatesNow = QAction(self.mainWindow)
+        self.actionCheckUpdatesNow.setObjectName("actionCheckUpdatesNow")
+
+        self.actionOpenNexusPage = QAction(self.mainWindow)
+        self.actionOpenNexusPage.setObjectName("actionOpenNexusPage")
+
+        self.actionSetNexusModId = QAction(self.mainWindow)
+        self.actionSetNexusModId.setObjectName("actionSetNexusModId")
+
         self.actionChange_Game_Path = QAction(self.mainWindow)
         self.actionChange_Game_Path.setObjectName("actionChange_Game_Path")
 
@@ -1460,6 +1688,10 @@ class CustomMainWidget(QWidget):
         self.menuConfigure_Settings.setObjectName("menuConfigure_Settings")
         self.menuConfigure_Settings.setTitle(translate("MainWindow", "Change Setting"))
 
+        self.menuMod_Updates = QMenu(self.menuSettings)
+        self.menuMod_Updates.setObjectName("menuMod_Updates")
+        self.menuMod_Updates.setTitle(translate("MainWindow", "Mod Updates"))
+
         # Add main menus to menubar
 
         self.menubar.addAction(self.menuFile.menuAction())
@@ -1475,6 +1707,7 @@ class CustomMainWidget(QWidget):
         self.menuSettings.clear()
         self.menuHelp.clear()
         self.menuConfigure_Settings.clear()
+        self.menuMod_Updates.clear()
 
         # --- Build File/Mods menu ---
         self.menuFile.addAction(self.actionInstall_Mods)
@@ -1516,10 +1749,17 @@ class CustomMainWidget(QWidget):
         self.menuConfigure_Settings.addAction(self.actionAlert_to_run_Script_Merger)
         self.menuConfigure_Settings.addAction(self.actionUseNativeFileDialogs)
 
+        # Mod Updates submenu
+        self.menuMod_Updates.addAction(self.actionCheckForUpdates)
+        self.menuMod_Updates.addSeparator()
+        self.menuMod_Updates.addAction(self.actionCheckUpdatesNow)
+        self.menuMod_Updates.addAction(self.actionSetNexusApiKey)
+
         # Add submenus to Settings menu
         self.menuSettings.addAction(self.menuSelect_Theme.menuAction())
         self.menuSettings.addAction(self.menuSelect_Language.menuAction())
         self.menuSettings.addAction(self.menuConfigure_Settings.menuAction())
+        self.menuSettings.addAction(self.menuMod_Updates.menuAction())
 
     def translateUi(self):
         self.mainWindow.setWindowTitle(translate("MainWindow", TITLE))
@@ -1581,6 +1821,24 @@ class CustomMainWidget(QWidget):
         self.actionGitHub.setShortcut("Ctrl+F2")
         self.actionAlert_to_run_Script_Merger.setText(translate("MainWindow", "Alert to run Script Merger"))
         self.actionUseNativeFileDialogs.setText(translate("MainWindow", "Use Native File Dialogs"))
+        self.actionCheckForUpdates.setText(translate("MainWindow", "Check for Mod Updates"))
+        self.actionCheckForUpdates.setToolTip(
+            translate("MainWindow", "Check installed Nexus mods for newer versions and mark outdated ones")
+        )
+        self.actionCheckUpdatesNow.setText(translate("MainWindow", "Check for Updates Now"))
+        self.actionCheckUpdatesNow.setToolTip(
+            translate("MainWindow", "Check all installed Nexus mods for updates right now")
+        )
+        self.actionSetNexusApiKey.setText(translate("MainWindow", "Set Nexus API Key..."))
+        self.actionSetNexusApiKey.setToolTip(
+            translate("MainWindow", "Set the personal Nexus Mods API key used to check for updates")
+        )
+        self.actionOpenNexusPage.setText(translate("MainWindow", "Open Nexus Page"))
+        self.actionOpenNexusPage.setToolTip(translate("MainWindow", "Open the mod's page on Nexus Mods"))
+        self.actionSetNexusModId.setText(translate("MainWindow", "Set Nexus Mod ID..."))
+        self.actionSetNexusModId.setToolTip(
+            translate("MainWindow", "Manually set the Nexus mod id so updates can be checked")
+        )
         self.actionChange_Game_Path.setText(translate("MainWindow", "Change Game Path"))
         self.actionChange_Script_Merger_Path.setText(translate("MainWindow", "Change Script Merger Path"))
         self.actionClearOutput.setText(translate("MainWindow", "Clear Output"))

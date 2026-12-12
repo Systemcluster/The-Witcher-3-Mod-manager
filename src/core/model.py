@@ -168,6 +168,11 @@ class Model:
         mod.name = str(root.get('name'))
         prt = str(root.get('priority'))
         mod._priority = str(int(prt)) if prt.isdecimal() else None
+        mod.modid = str(root.get('modid') or '')
+        mod.version = str(root.get('version') or '')
+        mod.filetime = str(root.get('filetime') or '')
+        mod.latestversion = str(root.get('latestversion') or '')
+        mod.latestfiletime = str(root.get('latestfiletime') or '')
         for elem in root.findall('data'):
             mod.files.append(str(elem.text))
         for elem in root.findall('dlc'):
@@ -220,6 +225,16 @@ class Model:
         elem.set('enabled', str(mod.enabled))
         elem.set('date', mod.date)
         elem.set('priority', mod.priority)
+        if mod.modid:
+            elem.set('modid', mod.modid)
+        if mod.version:
+            elem.set('version', mod.version)
+        if mod.filetime:
+            elem.set('filetime', mod.filetime)
+        if mod.latestversion:
+            elem.set('latestversion', mod.latestversion)
+        if mod.latestfiletime:
+            elem.set('latestfiletime', mod.latestfiletime)
         if mod.files:
             for file in mod.files:
                 XML.SubElement(elem, 'data').text = file
