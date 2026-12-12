@@ -313,6 +313,24 @@ class Configuration:
         self.set('SETTINGS', 'AllowPopups', value)
 
     @property
+    def checkforupdates(self):
+        '''Whether the Nexus mod update checker is enabled.'''
+        return self.get('SETTINGS', 'checkforupdates', '0')
+
+    @checkforupdates.setter
+    def checkforupdates(self, value):
+        self.set('SETTINGS', 'checkforupdates', value)
+
+    @property
+    def nexusapikey(self):
+        '''Personal Nexus Mods API key used to query for mod updates.'''
+        return self.get('SETTINGS', 'nexusapikey', '') or ''
+
+    @nexusapikey.setter
+    def nexusapikey(self, value):
+        self.set('SETTINGS', 'nexusapikey', value or '')
+
+    @property
     def language(self):
         return self.get('SETTINGS', 'language')
 

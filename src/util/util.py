@@ -526,6 +526,33 @@ def getKey(item):
     return item[1]
 
 
+def versionTuple(version: str) -> tuple:
+    '''Turns a free-form version string into a comparable tuple of integers.
+
+    Non-numeric characters are treated as separators, so "v1.2.3", "1-2-3"
+    and "1_2_3" all compare equal. Returns an empty tuple when no digits exist.'''
+    return tuple(int(part) for part in re.findall(r"\d+", str(version)))
+
+
+def compareVersions(installed: str, latest: str) -> int:
+    '''Compares two version strings.
+
+    Returns 1 when ``latest`` is newer than ``installed``, -1 when it is older
+    and 0 when they are equivalent or cannot be compared numerically.'''
+    left = versionTuple(installed)
+    right = versionTuple(latest)
+    if not left or not right:
+        return 0
+    length = max(len(left), len(right))
+    left += (0,) * (length - len(left))
+    right += (0,) * (length - len(right))
+    if right > left:
+        return 1
+    if right < left:
+        return -1
+    return 0
+
+
 def isData(name):
     '''Checks if given name represents correct mod folder or not'''
     return re.match(r"^(~|)mod.+$", name)
