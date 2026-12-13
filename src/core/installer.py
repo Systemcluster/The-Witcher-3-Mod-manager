@@ -292,14 +292,9 @@ class Installer:
                     # refresh Nexus metadata when reinstalling/updating a mod
                     if mod.modid:
                         installed.modid = mod.modid
-                    if mod.version:
-                        installed.version = mod.version
-                    if mod.filetime:
-                        installed.filetime = mod.filetime
-                    # a freshly installed archive is now the current version
-                    installed.latestversion = ''
-                    installed.latestfiletime = ''
-                    installed.updatechecked = False
+                    installed.version = mod.version
+                    installed.filetime = mod.filetime
+                    installed.resetUpdateCheck()
                     exists = True
                     break
             if not exists:

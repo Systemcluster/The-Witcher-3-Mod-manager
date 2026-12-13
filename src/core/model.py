@@ -173,6 +173,7 @@ class Model:
         mod.filetime = str(root.get('filetime') or '')
         mod.latestversion = str(root.get('latestversion') or '')
         mod.latestfiletime = str(root.get('latestfiletime') or '')
+        mod.latestfileverified = root.get('latestfilesource') == 'main'
         for elem in root.findall('data'):
             mod.files.append(str(elem.text))
         for elem in root.findall('dlc'):
@@ -235,6 +236,8 @@ class Model:
             elem.set('latestversion', mod.latestversion)
         if mod.latestfiletime:
             elem.set('latestfiletime', mod.latestfiletime)
+            if mod.latestfileverified:
+                elem.set('latestfilesource', 'main')
         if mod.files:
             for file in mod.files:
                 XML.SubElement(elem, 'data').text = file

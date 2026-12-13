@@ -1,6 +1,7 @@
 '''Main Widget'''
 
 import os
+import re
 import shlex
 import subprocess
 from collections.abc import Callable
@@ -17,8 +18,9 @@ from PySide6.QtCore import (
     Qt,
     QThread,
     Signal,
+    Slot,
 )
-from PySide6.QtGui import QAction, QActionGroup, QCursor, QResizeEvent
+from PySide6.QtGui import QAction, QActionGroup, QCursor, QIcon, QResizeEvent
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QFileIconProvider,
@@ -118,6 +120,7 @@ class CustomMainWidget(QWidget):
 
         # Nexus update checker state
         self.updateWorker: UpdateCheckWorker | None = None
+        self.manualCheck = False
         self.updateIcon = self.style().standardIcon(QStyle.StandardPixmap.SP_MessageBoxWarning)
 
         self.modsSettingsWatcher = ModsSettingsWatcher()
@@ -770,7 +773,8 @@ class CustomMainWidget(QWidget):
             self.refreshList()
             self.startUpdateCheck(manual=False)
         else:
-            self.stopUpdateCheck()
+            if self.updateWorker is not None:
+                self.updateWorker.cancel()
             self.refreshList()
 
     def setNexusApiKey(self):
@@ -784,10 +788,12 @@ class CustomMainWidget(QWidget):
             + translate("MainWindow", "You can create one at:")
             + "\n"
             + URL_NEXUS_API_KEY,
-            QLineEdit.EchoMode.Normal,
+            QLineEdit.EchoMode.Password,
             current,
         )
         if ok:
+            if self.updateWorker is not None and current != key.strip():
+                self.updateWorker.cancel()
             data.getConfig().nexusapikey = key.strip()
             data.getConfig().write_config()
             if key.strip():
@@ -802,7 +808,7 @@ class CustomMainWidget(QWidget):
 
     def startUpdateCheck(self, manual=False):
         '''Starts a background check of installed Nexus mods for newer versions'''
-        if self.updateWorker is not None and self.updateWorker.isRunning():
+        if self.updateWorker is not None:
             if manual:
                 self.output(translate("MainWindow", "An update check is already running."))
             return
@@ -834,21 +840,23 @@ class CustomMainWidget(QWidget):
         self.output(
             translate("MainWindow", "Checking") + f" {len(mods)} " + translate("MainWindow", "mods for updates...")
         )
-        self.updateWorker = UpdateCheckWorker(mods, apikey)
-        self.updateWorker.progress.connect(self.onUpdateCheckProgress)
-        self.updateWorker.modChecked.connect(self.onModUpdateChecked)
-        self.updateWorker.done.connect(self.onUpdateCheckDone)
+        self.manualCheck = manual
+        self.updateWorker = UpdateCheckWorker(mods, apikey, self)
+        if manual:
+            self.updateWorker.progress.connect(self.onUpdateCheckProgress)
+        self.updateWorker.finished.connect(self.onUpdateCheckDone)
         self.updateWorker.start()
 
     def stopUpdateCheck(self):
         '''Cancels a running update check and waits for the worker to finish'''
-        if self.updateWorker is not None and self.updateWorker.isRunning():
+        if self.updateWorker is not None:
             self.updateWorker.cancel()
-            self.updateWorker.wait(3000)
+            self.updateWorker.wait()
 
+    @Slot(int, int)
     def onUpdateCheckProgress(self, current, total):
         '''Updates the progress bar while checking for updates'''
-        if total:
+        if self.manualCheck and total:
             self.setProgress(100 * current / total)
 
     def onModUpdateChecked(self, mod, success, message):
@@ -864,14 +872,47 @@ class CustomMainWidget(QWidget):
                 + f" ({mod.version or '?'} → {mod.latestversion or '?'})"
             )
 
-    def onUpdateCheckDone(self, checked, updates, errors):
-        '''Finalizes an update check: persists results and refreshes the list'''
-        self.setProgress(0)
-        self.model.write()
-        self.refreshList()
+    @Slot()
+    def onUpdateCheckDone(self):
+        '''Apply completed results only to the same installations on the GUI thread.'''
+        worker = self.updateWorker
+        if worker is None:
+            return
+        self.updateWorker = None
+        worker.deleteLater()
+        if self.manualCheck:
+            self.setProgress(0)
+            self.manualCheck = False
+        if worker.cancelled.is_set():
+            return
+        checked = updates = errors = 0
+        for result in worker.results:
+            mod = self.model.modList.get(result.target.name)
+            if mod is None or not result.apply(mod):
+                continue
+            if result.error:
+                errors += 1
+            else:
+                checked += 1
+                updates += int(mod.updateavailable)
+            if not result.error or result.error != worker.stopReason:
+                self.onModUpdateChecked(mod, not result.error, result.error)
+        if checked:
+            self.model.write()
+            # Preserve selection, scroll position and any unrelated progress.
+            for index in range(self.treeWidget.topLevelItemCount()):
+                item = self.treeWidget.topLevelItem(index)
+                if item is not None:
+                    self.setUpdateIcon(item, self.model.modList.get(item.text(1)))
+        if worker.stopReason:
+            self.output(worker.stopReason)
         self.output(
             "> "
-            + translate("MainWindow", "Update check finished")
+            + (
+                translate("Nexus", "Update check stopped")
+                if worker.stopReason
+                else translate("MainWindow", "Update check finished")
+            )
             + ": "
             + f"{checked} "
             + translate("MainWindow", "checked")
@@ -914,18 +955,21 @@ class CustomMainWidget(QWidget):
             if not ok:
                 continue
             value = text.strip()
-            if "/mods/" in value:
-                value = value.rsplit("/mods/", 1)[1]
-            value = value.split("?")[0].split("/")[0].strip()
-            digits = "".join(character for character in value if character.isdigit())
-            mod.modid = digits
-            # a manual id means the stored "latest" values no longer apply
-            mod.latestversion = ''
-            mod.latestfiletime = ''
-            mod.updatechecked = False
+            match = re.fullmatch(
+                r"(?:(?:https?://)?(?:www\.)?nexusmods\.com/witcher3/mods/)?([1-9][0-9]*)/?(?:[?#].*)?",
+                value,
+                re.IGNORECASE,
+            )
+            if value and not match:
+                self.output(translate("Nexus", "Enter a valid Witcher 3 Nexus mod ID or URL."))
+                continue
+            modid = match[1] if match else ""
+            if modid == mod.modid:
+                continue
+            mod.modid = modid
+            mod.resetUpdateCheck()
             changed = True
         if changed:
-            self.model.write()
             self.refreshList()
 
     def changeLanguage(self, language):
@@ -1448,6 +1492,11 @@ class CustomMainWidget(QWidget):
             item.setCheckState(0, Qt.CheckState.Checked)
         else:
             item.setCheckState(0, Qt.CheckState.Unchecked)
+        self.setUpdateIcon(item, mod)
+        self.treeWidget.addTopLevelItem(item)
+        return item
+
+    def setUpdateIcon(self, item, mod):
         if mod is not None and data.getConfig().checkforupdates == "1" and mod.updateavailable:
             item.setIcon(1, self.updateIcon)
             latest = mod.latestversion or translate("MainWindow", "newer version")
@@ -1459,8 +1508,9 @@ class CustomMainWidget(QWidget):
                 + translate("MainWindow", "Right-click and choose 'Open Nexus Page' to download it.")
             )
             item.setToolTip(1, tooltip)
-        self.treeWidget.addTopLevelItem(item)
-        return item
+        else:
+            item.setIcon(1, QIcon())
+            item.setToolTip(1, "")
 
     def getSelectedMods(self):
         '''Returns list of mod names of the selected mods'''
