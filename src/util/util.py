@@ -526,12 +526,29 @@ def getKey(item):
     return item[1]
 
 
-def versionTuple(version: str) -> tuple:
-    '''Turns a free-form version string into a comparable tuple of integers.
+_VERSION = re.compile(
+    r"(?P<prefix>v|x[._-])?(?P<release>[0-9]{1,8}(?:[._-][0-9]{1,8})*)"
+    r"(?:[._ -]?(?P<label>alpha|beta|rc|hotfix|fix|patch|[a-z])(?:[._ -]?(?P<serial>[0-9]{1,8}))?)?"
+    r"(?:\+[a-z0-9._-]+)?"
+)
 
-    Non-numeric characters are treated as separators, so "v1.2.3", "1-2-3"
-    and "1_2_3" all compare equal. Returns an empty tuple when no digits exist.'''
-    return tuple(int(part) for part in re.findall(r"\d+", str(version)))
+
+def _parseVersion(version: str) -> tuple[bool, tuple[int, ...], int, int] | None:
+    '''Keep x-series releases separate. Single letters denote revisions, like 1.0b.'''
+    match = _VERSION.fullmatch(version.strip().lower())
+    if not match:
+        return None
+    release = tuple(int(part) for part in re.split(r"[._-]", match["release"]))
+    label = match["label"] or ""
+    ranks = {"alpha": -3, "beta": -2, "rc": -1, "": 0, "fix": 27, "hotfix": 27, "patch": 27}
+    rank = ranks[label] if label in ranks else ord(label) - ord("a") + 1
+    return (match["prefix"] or "").startswith("x"), release, rank, int(match["serial"] or 0)
+
+
+def versionTuple(version: str) -> tuple[int, ...]:
+    '''Return only the numeric release, excluding suffixes and build metadata.'''
+    parsed = _parseVersion(version)
+    return parsed[1] if parsed else ()
 
 
 def compareVersions(installed: str, latest: str) -> int:
@@ -539,18 +556,18 @@ def compareVersions(installed: str, latest: str) -> int:
 
     Returns 1 when ``latest`` is newer than ``installed``, -1 when it is older
     and 0 when they are equivalent or cannot be compared numerically.'''
-    left = versionTuple(installed)
-    right = versionTuple(latest)
-    if not left or not right:
+    local = _parseVersion(installed)
+    remote = _parseVersion(latest)
+    if not local or not remote or local[0] != remote[0]:
         return 0
-    length = max(len(left), len(right))
-    left += (0,) * (length - len(left))
-    right += (0,) * (length - len(right))
-    if right > left:
-        return 1
-    if right < left:
-        return -1
-    return 0
+    length = max(len(local[1]), len(remote[1]))
+
+    def key(parsed: tuple[bool, tuple[int, ...], int, int]):
+        _, release, rank, serial = parsed
+        return release + (0,) * (length - len(release)), rank, serial
+
+    left, right = key(local), key(remote)
+    return (right > left) - (right < left)
 
 
 def isData(name):

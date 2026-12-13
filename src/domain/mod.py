@@ -4,7 +4,7 @@ import re
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from os import path
-from time import gmtime, strftime
+from time import gmtime, strftime, time
 from typing import List, Optional, Tuple, Union
 
 from PySide6.QtWidgets import QMessageBox
@@ -23,6 +23,7 @@ from src.util.util import (
     detectEncoding,
     getDlcFileRenames,
     renameInstalledPath,
+    versionTuple,
 )
 
 
@@ -56,13 +57,24 @@ class Mod:
     readmes: List[str] = field(default_factory=list)
     inis: List[str] = field(default_factory=list)
     nativefiles: List[str] = field(default_factory=list)
+    # Older inventories stored the page edit time under latestfiletime.
+    latestfileverified: bool = False
 
     def __post_init__(self):
         self.date = strftime("%Y-%m-%d %H:%M:%S", gmtime())
         # runtime-only: set to True once the online update check has run this
         # session, so the UI can tell "no update" apart from "not yet checked"
+        self.updateToken = object()
         self.updatechecked = False
         self.updateerror = ''
+
+    def resetUpdateCheck(self) -> None:
+        '''Invalidate cached and in-flight results after an install or ID change.'''
+        self.updateToken = object()
+        self.updatechecked = False
+        self.updateerror = ''
+        self.latestversion = self.latestfiletime = ''
+        self.latestfileverified = False
 
     @staticmethod
     def parseNexusFilename(filename: str) -> Tuple[str, str, str]:
@@ -71,33 +83,29 @@ class Mod:
         Nexus download names follow ``Name-<modid>-<version>-<timestamp>.<ext>``
         where the version has its dots replaced by dashes and the timestamp is a
         unix epoch. Returns empty strings for any part that cannot be detected.'''
-        if not filename:
+        match = re.fullmatch(
+            r"(.+?)-([0-9]+)(?:-(.+))?-([0-9]{10})\.(?:zip|rar|7z)", path.basename(filename), re.IGNORECASE
+        )
+        if not match:
             return '', '', ''
-        name = path.basename(filename)
-        name = re.sub(r"\.(zip|rar|7z)$", '', name, flags=re.IGNORECASE)
-        # Name-<modid>-<version>-<timestamp> (version present)
-        match = re.search(r"-(\d+)-(.+?)-(\d{9,13})$", name)
-        if match:
-            modid, version, filetime = match.group(1), match.group(2), match.group(3)
-            return modid, version.replace('-', '.').strip('.'), filetime
-        # Name-<modid>-<timestamp> (no version segment)
-        match = re.search(r"-(\d+)-(\d{9,13})$", name)
-        if match:
-            return match.group(1), '', match.group(2)
-        # Name-<modid> (bare mod id, e.g. manually trimmed names)
-        match = re.search(r"-(\d+)$", name)
-        if match:
-            return match.group(1), '', ''
-        return '', '', ''
+        _, modid, raw, filetime = match.groups()
+        # A bare number or a long build number is insufficient evidence of a Nexus download.
+        # Bound seconds to the game's release and allow a day of clock skew.
+        if not re.fullmatch(r"[1-9][0-9]{0,6}", modid) or not 1431993600 <= int(filetime) <= time() + 86400:
+            return '', '', ''
+        version = (raw or "").replace("-", ".")
+        # A second version prefix suggests the first number belongs to the title.
+        if version and (not versionTuple(version) or re.search(r"\.[vx]\d", version, re.IGNORECASE)):
+            return '', '', ''
+        return modid, version, filetime
 
     def applyNexusFilename(self, filename: str) -> None:
         '''Populates the Nexus metadata from a downloaded archive file name.'''
         modid, version, filetime = self.parseNexusFilename(filename)
         if modid:
+            self.resetUpdateCheck()
             self.modid = modid
-        if version:
             self.version = version
-        if filetime:
             self.filetime = filetime
 
     @property
@@ -110,20 +118,15 @@ class Mod:
     @property
     def updateavailable(self) -> bool:
         '''Whether the last update check found a newer version on Nexus.'''
-        if not self.modid or not (self.latestversion or self.latestfiletime):
+        if not self.modid:
             return False
-        if self.latestversion and self.version:
-            comparison = compareVersions(self.version, self.latestversion)
-            if comparison != 0:
-                return comparison > 0
-        if self.latestfiletime and self.filetime:
+        if self.version:
+            return compareVersions(self.version, self.latestversion) > 0
+        if self.latestfileverified and self.latestfiletime and self.filetime:
             try:
-                return int(self.latestfiletime) > int(self.filetime) + 60
+                return 0 < int(self.filetime) < int(self.latestfiletime)
             except ValueError:
                 return False
-        # only a latest version is known (nothing to compare the install against)
-        if self.latestversion and not self.version:
-            return False
         return False
 
     @property
