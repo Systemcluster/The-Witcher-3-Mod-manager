@@ -111,6 +111,10 @@
 <context>
     <name>MainWindow</name>
     <message>
+        <source>Native files:</source>
+        <translation>Archivos nativos:</translation>
+    </message>
+    <message>
         <location filename="../src/core/installer.py" line="51" />
         <source>Installing</source>
         <translation>Instalando</translation>
