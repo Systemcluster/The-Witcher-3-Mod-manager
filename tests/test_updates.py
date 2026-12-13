@@ -181,6 +181,18 @@ class UpdateCheckWorkerTests(unittest.TestCase):
 
 
 class UpdateRegressionTests(unittest.TestCase):
+    def test_native_files_remain_visible_when_update_icon_changes(self):
+        widget, item = Mock(), Mock()
+        mod = Mod(modid="123", version="1", latestversion="2", nativefiles=["bin/x64/example.asi"])
+        with patch("src.gui.main_widget.data.getConfig", return_value=Mock(checkforupdates="1")):
+            CustomMainWidget.setUpdateIcon(widget, item, mod)
+            tooltip = item.setToolTip.call_args.args[1]
+            self.assertIn("1 → 2", tooltip)
+            self.assertIn("bin/x64/example.asi", tooltip)
+            mod.latestversion = "1"
+            CustomMainWidget.setUpdateIcon(widget, item, mod)
+            self.assertEqual(item.setToolTip.call_args.args[1], "Native files:\nbin/x64/example.asi")
+
     def test_icon_changes_cannot_toggle_mods(self):
         widget = Mock()
         CustomMainWidget.modToggled(widget, Mock(), 1)

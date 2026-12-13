@@ -1343,7 +1343,7 @@ class CustomMainWidget(QWidget):
                 userstr = translate("MainWindow", "No")
                 if mod.usersettings:
                     userstr = translate("MainWindow", "Yes")
-                item = self.addToList(
+                self.addToList(
                     mod.enabled,
                     mod.name,
                     mod.priority,
@@ -1358,8 +1358,6 @@ class CustomMainWidget(QWidget):
                     mod.date,
                     mod,
                 )
-                if mod.nativefiles:
-                    item.setToolTip(1, translate("MainWindow", "Native files:") + "\n" + "\n".join(mod.nativefiles))
             for item in selected:
                 rows = self.treeWidget.findItems(item, Qt.MatchFlag.MatchEndsWith, 1)
                 if rows:
@@ -1497,6 +1495,7 @@ class CustomMainWidget(QWidget):
         return item
 
     def setUpdateIcon(self, item, mod):
+        tooltip = ""
         if mod is not None and data.getConfig().checkforupdates == "1" and mod.updateavailable:
             item.setIcon(1, self.updateIcon)
             latest = mod.latestversion or translate("MainWindow", "newer version")
@@ -1507,10 +1506,12 @@ class CustomMainWidget(QWidget):
                 + "\n"
                 + translate("MainWindow", "Right-click and choose 'Open Nexus Page' to download it.")
             )
-            item.setToolTip(1, tooltip)
         else:
             item.setIcon(1, QIcon())
-            item.setToolTip(1, "")
+        if mod is not None and mod.nativefiles:
+            native = translate("MainWindow", "Native files:") + "\n" + "\n".join(mod.nativefiles)
+            tooltip = tooltip + "\n\n" + native if tooltip else native
+        item.setToolTip(1, tooltip)
 
     def getSelectedMods(self):
         '''Returns list of mod names of the selected mods'''
