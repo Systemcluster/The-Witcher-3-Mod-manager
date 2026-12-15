@@ -398,6 +398,8 @@ class Installer:
             if mod.enabled:
                 mod.uninstallMenus()
                 mod.uninstallXmlKeys()
+            else:
+                mod.restoreProtectedMenus()
             mod.uninstallUserSettings()
             self.removeModMenus(mod)
             for ini in mod.inis:

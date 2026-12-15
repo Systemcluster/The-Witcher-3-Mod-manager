@@ -210,14 +210,23 @@ class Mod:
                 renames.append((active, inactive, False))
         return renames
 
-    def _statusRenames(self, enabled: bool, otherMods: Iterable["Mod"] = ()) -> list[tuple[str, str, bool]]:
-        renames = self.nativeStatusRenames(enabled, otherMods)
+    def _menuRenames(self, enabled: bool, *, protectedOnly: bool = False) -> list[tuple[str, str, bool]]:
+        renames = []
         for menu in self.menus:
+            if not enabled and menu.endswith(".disabled"):
+                continue
+            if protectedOnly and not self.isProtectedMenu(menu):
+                continue
             active = path.join(data.getConfig().menu, menu)
             inactive = active + ".disabled"
             if self.isProtectedMenu(menu) and (not enabled or not path.lexists(inactive)):
                 continue
             renames.append((inactive, active, False) if enabled else (active, inactive, False))
+        return renames
+
+    def _statusRenames(self, enabled: bool, otherMods: Iterable["Mod"] = ()) -> list[tuple[str, str, bool]]:
+        renames = self.nativeStatusRenames(enabled, otherMods)
+        renames.extend(self._menuRenames(enabled))
         for dlc in self.dlcs:
             directory = data.getConfig().dlc
             if directory is None:
@@ -227,12 +236,20 @@ class Mod:
                 for source, destination in getDlcFileRenames(path.join(directory, dlc), enabled)
             )
         for file in self.files:
+            if not enabled and file.startswith("~"):
+                continue
             directory = data.getConfig().mods
             if directory is None:
                 raise ValueError("No game directory configured for mod files")
             active = path.join(directory, file)
             inactive = path.join(directory, "~" + file)
             renames.append((inactive, active, True) if enabled else (active, inactive, True))
+        return renames
+
+    def restoreProtectedMenus(self) -> None:
+        self._applyStatusRenames(True, self._menuRenames(True, protectedOnly=True))
+
+    def _applyStatusRenames(self, enabled: bool, renames: list[tuple[str, str, bool]]) -> None:
         pending = []
         for source, destination, mod_directory in dict.fromkeys(renames):
             source = checkInstalledPath(source, modDirectory=mod_directory)
@@ -242,19 +259,13 @@ class Mod:
             if path.lexists(destination):
                 raise FileExistsError(f"Cannot rename '{source}': destination '{destination}' already exists")
             pending.append((source, destination, mod_directory))
-        return pending
-
-    def _setEnabled(self, enabled: bool, otherMods: Iterable["Mod"] = ()) -> list[str]:
-        if self.enabled == enabled:
-            return []
-        renames = self._statusRenames(enabled, otherMods)
         recovered_menus = [
             path.basename(destination)
-            for _, destination, _ in renames
+            for _, destination, _ in pending
             if enabled
-            and path.dirname(destination) == data.getConfig().menu
             and self.isProtectedMenu(path.basename(destination))
             and destination.casefold().endswith(".xml")
+            and path.dirname(destination) == path.normpath(data.getConfig().menu)
         ]
         originals: dict[str, bytes] = {}
         if not enabled or recovered_menus:
@@ -272,7 +283,7 @@ class Mod:
                         originals[filename] = file.read()
         renamed = []
         try:
-            for source, destination, mod_directory in renames:
+            for source, destination, mod_directory in pending:
                 renameInstalledPath(source, destination, modDirectory=mod_directory)
                 renamed.append((source, destination, mod_directory))
             if not enabled:
@@ -301,6 +312,11 @@ class Mod:
                     f"Status change failed: {error}. Could not restore: {'; '.join(failures)}"
                 ) from error
             raise
+
+    def _setEnabled(self, enabled: bool, otherMods: Iterable["Mod"] = ()) -> list[str]:
+        if self.enabled == enabled:
+            return []
+        self._applyStatusRenames(enabled, self._statusRenames(enabled, otherMods))
         incomplete = []
         if enabled:
             try:

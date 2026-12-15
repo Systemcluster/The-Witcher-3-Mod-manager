@@ -42,7 +42,7 @@ The mod list shows the priority from `mods.settings` when all folders in a packa
 
 Shared game menus and base INI files stay installed when a mod is disabled or uninstalled. Their previous contents aren't backed up or restored, so back up affected files before installing replacements. User settings and input bindings stay in place during toggles; uninstall removes recorded user-setting options but leaves input bindings.
 
-Enabling an older disabled mod restores shared menus left with a `.disabled` suffix, including their file-list entries. If an active copy also exists, the manager reports a conflict rather than overwriting it.
+Enabling or uninstalling an older disabled mod restores shared game menus left with a `.disabled` suffix, including their file-list entries. If an active copy also exists, the manager reports a conflict rather than overwriting it.
 
 Official expansion folders (`bob`, `ep1`, and `dlc1` through `dlc16`) are not managed as custom DLC. Declining a directory overwrite does not give a new package ownership of that directory. Failed installations remove newly created asset paths; replacements of pre-existing files are not rolled back, and cleanup failures are reported with their paths.
 

@@ -539,8 +539,18 @@ class InstalledFileSafetyTests(unittest.TestCase):
             )
         )
 
+    def test_disabling_legacy_paths_does_not_duplicate_disabled_markers(self):
+        folder = self.populated(self.game / "Mods/~modExample")
+        menu = Path(self.config.menu) / "custom.xml.disabled"
+        menu.write_text("custom")
+        mod = Mod(files=["~modExample"], menus=["custom.xml.disabled"])
+        mod.disable()
+        self.assertTrue(folder.exists())
+        self.assertEqual(menu.read_text(), "custom")
+
     def test_legacy_disabled_shared_menu_recovery_and_collision(self):
         menu = Path(self.config.menu)
+        self.config.menu = menu.as_posix()
         inactive = menu / "graphics.xml.disabled"
         active = menu / "graphics.xml"
         inactive.write_text("legacy")
@@ -563,6 +573,33 @@ class InstalledFileSafetyTests(unittest.TestCase):
         mod.disable()
         self.assertTrue(active.exists())
         self.assertFalse(inactive.exists())
+
+    def test_disabled_uninstall_recovers_only_protected_menus_before_removal(self):
+        menu = Path(self.config.menu)
+        active = menu / "graphics.xml"
+        inactive = menu / "graphics.xml.disabled"
+        inactive.write_text("legacy")
+        active.write_text("current")
+        custom = menu / "custom.xml.disabled"
+        custom.write_text("custom")
+        filelist = menu / "dx11filelist.txt"
+        filelist.write_text("base.xml;\n", encoding="utf-16")
+        mod = Mod(_name="Legacy", enabled=False, menus=["graphics.xml", "custom.xml"])
+        model = Model(ignorelock=True)
+        model.add(mod.name, mod)
+        installer = Installer(model)
+        self.assertFalse(installer.uninstallMod(mod))
+        self.assertEqual(active.read_text(), "current")
+        self.assertEqual(inactive.read_text(), "legacy")
+        self.assertTrue(custom.exists())
+        self.assertIn(mod.name, model.list())
+        active.unlink()
+        with patch.object(mod, "enable", side_effect=AssertionError("must not enable")):
+            self.assertTrue(installer.uninstallMod(mod))
+        self.assertEqual(active.read_text(), "legacy")
+        self.assertFalse(custom.exists())
+        self.assertFalse((menu / "custom.xml").exists())
+        self.assertEqual(filelist.read_text(encoding="utf-16"), "base.xml;\ngraphics.xml;\n")
 
     def test_legacy_shared_menu_registration_failure_rolls_back_recovery(self):
         menu = Path(self.config.menu)
