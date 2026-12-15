@@ -103,6 +103,8 @@ class Installer:
 
             self.progress(0.2)
             incomplete = False
+            copied_config = False
+            skipped_overwrite = False
 
             for index, directory in enumerate(directories):
                 root, name = path.split(directory)
@@ -124,6 +126,7 @@ class Installer:
                             name, translate("MainWindow", "Mod") if modfolder else translate("MainWindow", "DLC")
                         ):
                             self.output(translate("MainWindow", "Skipped") + " " + datapath)
+                            skipped_overwrite = True
                             owned = previous.files if previous and modfolder else previous.dlcs if previous else []
                             entries = mod.files if modfolder else mod.dlcs
                             prior = next(
@@ -171,6 +174,7 @@ class Installer:
                 native = nativeFileRelativePath(config_file)
                 if isNativeFilePath(native):
                     copied, omitted = self.installNativeFile(config_file, native, mod, previous, created, renamed)
+                    skipped_overwrite |= omitted
                     installCount += int(copied)
                     incomplete |= omitted
                     continue
@@ -207,17 +211,20 @@ class Installer:
                     created.append((target, False))
                 with open(config_file, 'rb') as source, atomicWrite(target, 'wb') as destination:
                     copyfileobj(source, destination)
+                copied_config = True
 
             self.progress(0.8)
 
-            if previous:
-                mod.nativefiles = list(dict.fromkeys([*previous.nativefiles, *mod.nativefiles]))
+            if previous and skipped_overwrite and not installCount and not copied_config:
+                return True, 0, int(incomplete)
             if not mod.files and not mod.dlcs and not mod.menus and not mod.inis and not mod.nativefiles:
                 if incomplete:
                     return False, 0, 1
                 if directories:
                     return True, 0, int(incomplete)
                 raise Exception('No data found in ' + "'" + mod.name + "'")
+            if previous:
+                mod.nativefiles = list(dict.fromkeys([*previous.nativefiles, *mod.nativefiles]))
 
             try:
                 if not keep_disabled:

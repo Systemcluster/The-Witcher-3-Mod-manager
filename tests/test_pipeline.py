@@ -211,6 +211,21 @@ class FullPipelineTests(unittest.TestCase):
             self.assertFalse(target.with_suffix(".asi.disabled").exists())
             self.assertFalse(target.with_suffix(".ini.disabled").exists())
 
+    def test_unsupported_only_update_cannot_replace_an_installed_native_package(self):
+        with self.environment() as (root, model, installer):
+            package = root / "Example"
+            plugin = package / "bin/x64/example.asi"
+            plugin.parent.mkdir(parents=True)
+            plugin.write_bytes(b"original")
+            self.assertEqual(installer.installMod(str(package)), (True, 1, 0))
+            installed = model.get("Example")
+            installed.version = "1.0"
+            plugin.rename(package / "loose.asi")
+            self.assertEqual(installer.installMod(str(package)), (False, 0, 1))
+            self.assertEqual(installed.version, "1.0")
+            self.assertEqual(installed.nativefiles, ["bin/x64/example.asi"])
+            self.assertEqual((root / "programs/bin/x64/example.asi").read_bytes(), b"original")
+
     def test_shared_native_loader_tracks_remaining_enabled_owners(self):
         with self.environment() as (root, model, installer):
             for name in ("first", "second"):
@@ -564,9 +579,11 @@ class FullPipelineTests(unittest.TestCase):
             package = str(root / "mods" / "mod-direct")
             self.assertEqual(installer.installMod(package), (True, 1, 0))
             installed = next(iter(model.all()))
+            installed.version = "1.2"
             with patch("src.core.installer.MessageOverwrite", return_value=QMessageBox.StandardButton.No):
                 self.assertEqual(installer.installMod(package), (True, 0, 0))
             self.assertIs(model.get(installed.name), installed)
+            self.assertEqual(installed.version, "1.2")
             self.assertEqual(installed.files, ["mod-direct"])
 
     def test_install_reload_disable_enable_and_uninstall(self):
