@@ -776,12 +776,10 @@ class CustomMainWidget(QWidget):
                 )
                 if answer == QMessageBox.StandardButton.Yes:
                     self.setNexusApiKey()
-            self.refreshList()
             self.startUpdateCheck(manual=False)
-        else:
-            if self.updateWorker is not None:
-                self.updateWorker.cancel()
-            self.refreshList()
+        elif self.updateWorker is not None:
+            self.updateWorker.cancel()
+        self.refreshUpdateIcons()
 
     def setNexusApiKey(self):
         '''Prompts the user for their personal Nexus Mods API key and stores it'''
@@ -905,11 +903,7 @@ class CustomMainWidget(QWidget):
                 self.onModUpdateChecked(mod, not result.error, result.error)
         if checked:
             self.model.write()
-            # Preserve selection, scroll position and any unrelated progress.
-            for index in range(self.treeWidget.topLevelItemCount()):
-                item = self.treeWidget.topLevelItem(index)
-                if item is not None:
-                    self.setUpdateIcon(item, self.model.modList.get(item.text(1)))
+            self.refreshUpdateIcons()
         if worker.stopReason:
             self.output(worker.stopReason)
         self.output(
@@ -976,7 +970,8 @@ class CustomMainWidget(QWidget):
             mod.resetUpdateCheck()
             changed = True
         if changed:
-            self.refreshList()
+            self.model.write()
+            self.refreshUpdateIcons()
 
     def changeLanguage(self, language):
         '''Triggered when language is changed. Saves the change and restarts the program'''
@@ -1524,6 +1519,12 @@ class CustomMainWidget(QWidget):
         self.setUpdateIcon(item, mod)
         self.treeWidget.addTopLevelItem(item)
         return item
+
+    def refreshUpdateIcons(self):
+        for index in range(self.treeWidget.topLevelItemCount()):
+            item = self.treeWidget.topLevelItem(index)
+            if item is not None:
+                self.setUpdateIcon(item, self.model.modList.get(item.text(1)))
 
     def setUpdateIcon(self, item, mod):
         tooltip = ""

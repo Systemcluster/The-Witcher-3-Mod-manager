@@ -414,6 +414,29 @@ class UpdateRegressionTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     updater.fetchModInfo("123", "key")
 
+    def test_manual_id_edit_saves_without_rebuilding_the_mod_list(self):
+        widget = Mock()
+        mod = Mod(_name="Pack", modid="123", version="1", latestversion="2")
+        widget.getSelectedMods.return_value = ["Pack"]
+        widget.model.get.return_value = mod
+        with patch("src.gui.main_widget.QInputDialog.getText", return_value=("456", True)):
+            CustomMainWidget.setNexusModId(widget)
+        self.assertEqual(mod.modid, "456")
+        self.assertFalse(mod.updateavailable)
+        widget.model.write.assert_called_once_with()
+        widget.refreshUpdateIcons.assert_called_once_with()
+        widget.refreshList.assert_not_called()
+
+    def test_disabling_updates_only_refreshes_icons(self):
+        widget = Mock()
+        widget.actionCheckForUpdates.isChecked.return_value = False
+        with patch("src.gui.main_widget.data.getConfig") as config:
+            CustomMainWidget.checkForUpdatesChanged(widget)
+            self.assertEqual(config.return_value.checkforupdates, "0")
+        widget.updateWorker.cancel.assert_called_once_with()
+        widget.refreshUpdateIcons.assert_called_once_with()
+        widget.refreshList.assert_not_called()
+
     def test_invalid_manual_id_keeps_previous_metadata(self):
         widget = Mock()
         mod = Mod(modid="123", version="1")
