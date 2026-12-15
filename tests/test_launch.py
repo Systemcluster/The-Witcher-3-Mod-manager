@@ -11,7 +11,7 @@ from unittest.mock import Mock, patch
 from PySide6.QtCore import QMimeData, QObject, QPointF, Qt, QUrl
 from PySide6.QtGui import QDropEvent
 from PySide6.QtWidgets import QApplication, QMainWindow, QMessageBox, QToolBar, QTreeWidget, QWidget
-from watchdog.events import DirModifiedEvent, FileCreatedEvent, FileModifiedEvent, PatternMatchingEventHandler
+from watchdog.events import DirModifiedEvent, FileCreatedEvent, FileModifiedEvent, FileMovedEvent
 
 from main import logStartupFailure
 from src.domain.mod import Mod
@@ -34,28 +34,24 @@ class LaunchTests(unittest.TestCase):
         self.assertIs(data.getConfig(), self.config)
 
     def test_settings_watcher_dispatches_only_matching_files(self):
-        old_callback = Mock()
-        old_handler = PatternMatchingEventHandler(
-            patterns=["*mods.settings"], ignore_patterns=[], ignore_directories=True
-        )
-        old_handler.on_modified = lambda event: old_callback(event)
-
         new_callback = Mock()
         new_handler = ModsSettingsEventHandler(new_callback)
 
         matching_event = FileModifiedEvent("/settings/mods.settings")
+        replacement = FileMovedEvent("/settings/tmp", "/settings/MODS.settings")
+        created = FileCreatedEvent("/settings/mods.settings")
         events = (
             matching_event,
             FileModifiedEvent("/settings/other.ini"),
+            FileModifiedEvent("/settings/othermods.settings"),
             DirModifiedEvent("/settings/mods.settings"),
-            FileCreatedEvent("/settings/mods.settings"),
+            created,
+            replacement,
         )
         for event in events:
-            old_handler.dispatch(event)
             new_handler.dispatch(event)
 
-        self.assertEqual(old_callback.call_args_list, new_callback.call_args_list)
-        new_callback.assert_called_once_with(matching_event)
+        self.assertEqual([call.args[0] for call in new_callback.call_args_list], [matching_event, created, replacement])
 
     def test_unsupported_action_alert_preserves_description(self):
         with patch("src.gui.alerts.QMessageBox") as dialog:

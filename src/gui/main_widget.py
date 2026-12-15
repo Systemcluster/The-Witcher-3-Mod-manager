@@ -43,7 +43,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
-from watchdog.events import DirModifiedEvent, FileModifiedEvent, PatternMatchingEventHandler
+from watchdog.events import FileSystemEvent, FileSystemEventHandler
 from watchdog.observers import Observer
 
 from src.core.installer import Installer
@@ -78,13 +78,16 @@ from src.util.util import (
 )
 
 
-class ModsSettingsEventHandler(PatternMatchingEventHandler):
-    def __init__(self, callback: Callable[[DirModifiedEvent | FileModifiedEvent], None]):
-        super().__init__(patterns=["*mods.settings"], ignore_patterns=[], ignore_directories=True)
+class ModsSettingsEventHandler(FileSystemEventHandler):
+    def __init__(self, callback: Callable[[FileSystemEvent], None]):
+        super().__init__()
         self.callback = callback
 
-    def on_modified(self, event: DirModifiedEvent | FileModifiedEvent) -> None:
-        self.callback(event)
+    def on_any_event(self, event: FileSystemEvent) -> None:
+        if event.is_directory or event.event_type not in ("modified", "created", "moved", "deleted"):
+            return
+        if any(path.basename(os.fsdecode(p)).casefold() == "mods.settings" for p in (event.src_path, event.dest_path)):
+            self.callback(event)
 
 
 class ModsSettingsWatcher(QThread):
