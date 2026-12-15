@@ -38,6 +38,8 @@ Starting the game through the manager isn't required for installed mods to work.
 
 Use the checkbox to enable or disable a mod. Disabled mod folders get a `~` prefix, DLC files and custom menus get a `.disabled` suffix, and extracted XML additions are removed until the mod is enabled again. Load-order priorities are kept.
 
+The mod list shows the priority from `mods.settings` when all folders in a package share one. A dash means there is no common priority. The load-order panel shows individual folder priorities.
+
 Shared game menus and base INI files stay installed when a mod is disabled or uninstalled. Their previous contents aren't backed up or restored, so back up affected files before installing replacements. User settings and input bindings stay in place during toggles; uninstall removes recorded user-setting options but leaves input bindings.
 
 Enabling an older disabled mod restores shared menus left with a `.disabled` suffix, including their file-list entries. If an active copy also exists, the manager reports a conflict rather than overwriting it.

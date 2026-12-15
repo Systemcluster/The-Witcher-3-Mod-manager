@@ -10,6 +10,7 @@ from unittest.mock import Mock, patch
 
 from PySide6.QtCore import QMimeData, QObject, QPointF, Qt, QUrl
 from PySide6.QtGui import QDropEvent
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMainWindow, QMessageBox, QToolBar, QTreeWidget, QWidget
 from watchdog.events import DirModifiedEvent, FileCreatedEvent, FileModifiedEvent, FileMovedEvent
 
@@ -386,6 +387,18 @@ class GuiContractTests(unittest.TestCase):
                 widget.output.assert_called_once()
             config.setPriority.assert_not_called()
             config.removePriority.assert_not_called()
+            # The shortcuts share a 25 ms throttle across widget instances.
+            QTest.qWait(30)
+            row = CustomTreeWidgetItem(["modExample", "7"])
+            widget = Mock()
+            widget.loadOrder.selectedItems.return_value = [row]
+            CustomMainWidget.increaseLoadOrderPriority(widget)
+            self.assertEqual(row.text(1), "8")
+            CustomMainWidget.decreaseLoadOrderPriority(widget)
+            self.assertEqual(row.text(1), "7")
+            self.assertEqual(widget.syncEditedPriorities.call_count, 2)
+            widget.refreshLoadOrder.assert_not_called()
+            widget.refreshList.assert_not_called()
 
     def test_display_names_with_tildes_still_have_status_checkboxes(self):
         tree = QTreeWidget()
@@ -397,28 +410,44 @@ class GuiContractTests(unittest.TestCase):
 
     def test_disabled_load_order_uses_saved_priority_of_active_folder_name(self):
         class Receiver(QObject):
+            syncPackagePriorities = CustomMainWidget.syncPackagePriorities
+
             def __init__(self):
                 super().__init__()
                 self.loadOrder = QTreeWidget()
-                self.getSelectedFiles = Mock(return_value=[])
+                self.treeWidget = QTreeWidget()
+                self.treeWidget.setColumnCount(3)
+                self.treeWidget.addTopLevelItem(CustomTreeWidgetItem(["", "Example", "-"]))
+                self.model = Mock()
+                mod = Mod(_name="Example", files=["modExample"], enabled=False)
+                self.model.all.return_value = [mod]
+                self.model.get.return_value = mod
+                self.getSelectedFiles = Mock(return_value=["modExample"])
                 self.output = Mock()
 
         widget = Receiver()
         self.addCleanup(widget.loadOrder.close)
+        self.addCleanup(widget.treeWidget.close)
         with (
             patch.object(data, "config") as config,
-            patch("src.gui.main_widget.os.listdir", return_value=["~modExample"]),
+            patch("src.gui.main_widget.os.listdir", return_value=["~modExample", "modExamplemodExample"]),
         ):
-            config.getPriority.return_value = "42"
+            config.getPriority.side_effect = lambda name: "42" if name == "modExample" else None
             timer = CustomMainWidget.refreshLoadOrder(widget)
             timer.stop()
             timer.timeout.emit()
-            config.getPriority.assert_called_once_with("modExample")
+            config.getPriority.assert_any_call("modExample")
+            self.assertEqual(widget.model.get("Example").priority, "42")
+            row = widget.treeWidget.topLevelItem(0)
+            assert row is not None
+            self.assertEqual(row.text(2), "42")
+            widget.model.write.assert_called_once()
         item = widget.loadOrder.topLevelItem(0)
         self.assertIsNotNone(item)
         assert item is not None
         self.assertEqual(item.text(0), "~modExample")
         self.assertEqual(item.text(1), "42")
+        self.assertEqual(widget.loadOrder.selectedItems(), [item])
         widget.output.assert_not_called()
 
     def test_details_dialog_keeps_qt_layout_callable(self):

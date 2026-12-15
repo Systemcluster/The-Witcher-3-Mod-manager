@@ -316,11 +316,16 @@ class Mod:
         self.enabled = enabled
         return incomplete
 
-    def checkPriority(self):
-        if not self.priority:
-            for filedata in iter(self.files):
-                if data.getConfig().priority.has_section(filedata):
-                    self.priority = data.getConfig().getPriority(filedata)
+    def checkPriority(self, *, clearMissing: bool = False):
+        if not self.files:
+            return
+        config = data.getConfig()
+        if not clearMissing and not any(config.priority.has_section(name) for name in self.files):
+            return
+        values = {config.getPriority(name) for name in self.files}
+        value = values.pop() if len(values) == 1 else None
+        # Reading a package must never copy one folder's priority to its siblings.
+        self._priority = value if value and value.isdecimal() else None
 
     def installMenus(self):
         self.updateMenuFileLists(install=True)

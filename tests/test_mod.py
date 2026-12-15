@@ -37,6 +37,7 @@ class InstalledFileSafetyTests(unittest.TestCase):
             menu=str(self.game / "bin"),
             settings=str(self.root),
             configuration=str(self.root / "Manager"),
+            priority=configparser.ConfigParser(),
         )
         Path(self.config.configuration).mkdir()
         config_patch = patch("src.globals.data.config", self.config)
@@ -1393,6 +1394,7 @@ class ModConfigurationTests(unittest.TestCase):
     def test_loading_status_and_priority_does_not_write_game_settings(self):
         for enabled in ("True", "False"):
             with self.subTest(enabled=enabled), patch("src.core.model.data.config") as config:
+                config.priority.has_section.return_value = False
                 element = XML.fromstring(
                     f'<mod name="Example" enabled="{enabled}" priority="42"><data>modExample</data></mod>'
                 )
@@ -1501,7 +1503,11 @@ class ModConfigurationTests(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
         self.config = SimpleNamespace(
-            game=str(self.root), menu=str(self.root), settings=str(self.root), gameversion='re'
+            game=str(self.root),
+            menu=str(self.root),
+            settings=str(self.root),
+            gameversion='re',
+            priority=configparser.ConfigParser(),
         )
         config_patch = patch('src.domain.mod.data.config', self.config)
         config_patch.start()
@@ -1703,7 +1709,7 @@ class InventoryPersistenceTests(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
-        self.config = SimpleNamespace(configuration=str(self.root))
+        self.config = SimpleNamespace(configuration=str(self.root), priority=configparser.ConfigParser())
         config_patch = patch("src.core.model.data.config", self.config)
         config_patch.start()
         self.addCleanup(config_patch.stop)

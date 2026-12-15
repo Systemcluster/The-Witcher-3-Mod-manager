@@ -34,10 +34,10 @@ class Configuration:
                 self.__configPath = util.getConfigFolder()
 
         self.config = configparser.ConfigParser(allow_no_value=True, delimiters="=", strict=False)
-        self.priority = configparser.ConfigParser(allow_no_value=True, delimiters="=", strict=False)
+        self.priority = self._priorityParser()
         self.configLastWritten: configparser.ConfigParser | None = None
         self.priorityLastWritten: configparser.ConfigParser | None = None
-        self.__lastPriorityWriteTime = 0.0
+        self.__lastPriorityWriteTime = float('-inf')
 
         if not path.exists(self.__configPath):
             os.makedirs(self.__configPath)
@@ -96,18 +96,34 @@ class Configuration:
         if not self.config.has_section('TOOLBAR'):
             self.config.add_section('TOOLBAR')
 
-    def readPriority(self):
+    @staticmethod
+    def _priorityParser():
+        return configparser.ConfigParser(allow_no_value=True, delimiters="=", strict=False, interpolation=None)
+
+    def readPriority(self) -> bool:
         print(f"reading mods.settings from {self.__userSettingsPath + '/mods.settings'}")
         file = self.__userSettingsPath + '/mods.settings'
-        with self.__writing_priority.read_lock():
-            self.priority.clear()
-            if os.path.isfile(file):
-                try:
-                    self.priority.read(file, encoding=util.detectEncoding(file))
-                except Exception as e:
-                    MessageAlertReadingConfigINI(file, e)
-            else:
-                print("mods.settings not found, creating new file")
+        try:
+            with self.__writing_priority.write_lock():
+                # A filesystem event can arrive before the debounced write runs.
+                if self.priorityLastWritten is None:
+                    if self.priority.sections():
+                        return False
+                elif self.priority != self.priorityLastWritten:
+                    return False
+                priority = self._priorityParser()
+                exists = os.path.isfile(file)
+                if exists:
+                    with open(file, encoding=util.detectEncoding(file)) as source:
+                        priority.read_file(source)
+                else:
+                    print("mods.settings not found, creating new file")
+                self.priority = priority
+                self.priorityLastWritten = deepcopy(priority) if exists else None
+                return True
+        except (OSError, UnicodeError, LookupError, configparser.Error) as e:
+            MessageAlertReadingConfigINI(file, e)
+            return False
 
     def readConfig(self):
         print(f"reading config.ini from {self.__configPath + '/config.ini'}")
@@ -135,29 +151,30 @@ class Configuration:
 
     @util.debounce(25)
     def write_priority(self, space_around_delimiters: bool = False):
-        if self.priority != self.priorityLastWritten:
+        with self.__writing_priority.write_lock():
+            if self.priority == self.priorityLastWritten:
+                return
             # proper-case all keys
             priority = util.CaseSensitiveConfigParser(
-                defaults=self.priority.defaults(), allow_no_value=True, delimiters="=", strict=False
+                defaults=self.priority.defaults(), allow_no_value=True, delimiters="=", strict=False, interpolation=None
             )
             for section in self.priority.sections():
                 priority.add_section(section)
                 for option in self.priority.options(section):
                     value = self.priority.get(section, option)
                     priority.set(section, f"{option[:1].upper()}{option[1:].lower()}", value)
-            with self.__writing_priority.write_lock():
-                with util.atomicWrite(
-                    self.__userSettingsPath + '/mods.settings', 'w', encoding='utf-8', follow_symlinks=True
-                ) as file:
-                    print(f"writing mods.settings to {self.__userSettingsPath + '/mods.settings'}")
-                    self.__lastPriorityWriteTime = time.monotonic()
-                    priority.write(file, space_around_delimiters)
+            with util.atomicWrite(
+                self.__userSettingsPath + '/mods.settings', 'w', encoding='utf-8', follow_symlinks=True
+            ) as file:
+                print(f"writing mods.settings to {self.__userSettingsPath + '/mods.settings'}")
+                priority.write(file, space_around_delimiters)
+            self.__lastPriorityWriteTime = time.monotonic()
             self.priorityLastWritten = deepcopy(self.priority)
 
     def write_priority_elapsed(self) -> float:
-        '''Returns elapsed time since last priority write.'''
-        elapsed_ms = (time.monotonic() - self.__lastPriorityWriteTime) * 1000
-        return elapsed_ms
+        '''Return milliseconds since the last completed priority write.'''
+        with self.__writing_priority.read_lock():
+            return (time.monotonic() - self.__lastPriorityWriteTime) * 1000
 
     def get(self, section, option, default=None):
         try:
@@ -180,13 +197,14 @@ class Configuration:
         return None
 
     def setPriority(self, section: str, option: str):
-        if not self.priority.has_section(section):
-            self.priority.add_section(section)
-            self.priority.set(section, 'enabled', '1')
-        self.priority.set(section, 'priority', option)
+        with self.__writing_priority.write_lock():
+            if not self.priority.has_section(section):
+                self.priority.add_section(section)
+                self.priority.set(section, 'enabled', '1')
+            self.priority.set(section, 'priority', option)
 
     def removePriority(self, section: str):
-        if self.priority.has_section(section):
+        with self.__writing_priority.write_lock():
             self.priority.remove_section(section)
         self.write_priority()
 

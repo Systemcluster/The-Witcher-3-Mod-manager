@@ -14,6 +14,7 @@ from src.configuration.config import Configuration
 from src.core.model import Model
 from src.domain.mod import Mod
 from src.globals import data
+from src.gui.main_widget import CustomMainWidget
 from src.util.util import normalizePath, reconfigureGamePath
 
 
@@ -62,6 +63,68 @@ class ConfigurationPersistenceTests(unittest.TestCase):
                 config.readPriority()
                 self.assertEqual(config.getPriority('modExample'), '7')
                 self.assertIsNone(config.priority.get('modExample', 'valueless'))
+
+    def test_priority_refresh_preserves_folder_values_and_last_good_settings(self):
+        with self.environment() as (_, config), patch.object(data, 'config', config):
+            settings = Path(config.settings) / 'mods.settings'
+            mod = Mod(files=['modFirst', 'modSecond'], _priority='42')
+            settings.write_text('[modFirst]\nPriority=0\n[modSecond]\nPriority=7\n')
+            self.assertTrue(config.readPriority())
+            mod.checkPriority()
+            self.assertEqual(mod.priority, '-')
+            self.assertEqual(config.getPriority('modFirst'), '0')
+            self.assertEqual(config.getPriority('modSecond'), '7')
+
+            settings.write_text('[modFirst]\nPriority=0\n[modSecond]\nPriority=0\n')
+            self.assertTrue(config.readPriority())
+            mod.checkPriority()
+            self.assertEqual(mod.priority, '0')
+            settings.write_text('invalid settings')
+            with patch.object(config_module, 'MessageAlertReadingConfigINI') as alert:
+                self.assertFalse(config.readPriority())
+                alert.assert_called_once()
+            self.assertEqual(config.getPriority('modSecond'), '0')
+
+    def test_priority_refresh_and_write_preserve_literal_percent_values(self):
+        with self.environment() as (_, config), patch.object(data, 'config', config):
+            settings = Path(config.settings) / 'mods.settings'
+            settings.write_text('[modExample]\nPriority=7\nLabel=100%\n')
+            self.assertTrue(config.readPriority())
+            self.assertTrue(config.readPriority())
+            mod = Mod(files=['modExample'])
+            mod.checkPriority()
+            self.assertEqual(mod.priority, '7')
+            mod.priority = '8'
+            config.write_priority().join()
+            self.assertIn('Label=100%', settings.read_text())
+
+    def test_watcher_suppresses_refresh_for_350_ms_after_priority_write(self):
+        with (
+            self.environment() as (_, config),
+            patch.object(data, 'config', config),
+            patch.object(config_module, 'time') as clock,
+        ):
+            widget = Mock()
+            clock.monotonic.return_value = 0.0
+            config.setPriority('modExample', '7')
+            config.write_priority().join()
+            clock.monotonic.return_value = 0.349
+            CustomMainWidget.onModsSettingsChanged(widget)
+            widget.refreshLoadOrder.assert_not_called()
+
+            config.write_priority().join()
+            clock.monotonic.return_value = 0.350
+            CustomMainWidget.onModsSettingsChanged(widget)
+            widget.refreshLoadOrder.assert_called_once_with()
+
+    def test_refresh_does_not_discard_pending_priority_edits(self):
+        with self.environment() as (_, config):
+            for value in ('7', '9'):
+                config.setPriority('modExample', value)
+                self.assertFalse(config.readPriority())
+                config.write_priority().join()
+                self.assertTrue(config.readPriority())
+                self.assertEqual(config.getPriority('modExample'), value)
 
     def test_priority_write_preserves_inherited_defaults(self):
         with self.environment() as (_, config):

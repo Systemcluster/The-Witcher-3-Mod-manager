@@ -687,11 +687,12 @@ class CustomMainWidget(QWidget):
                 translate("MainWindow", "Set Priority"),
                 translate("MainWindow", "Enter new priority") + ": ",
                 value,
+                0,
             )
             if ok:
                 data.getConfig().setPriority(str(selected), str(priority))
                 data.getConfig().write_priority()
-                self.refreshList()
+                self.refreshLoadOrder()
         except Exception as err:
             self.output(formatUserError(err))
 
@@ -714,6 +715,7 @@ class CustomMainWidget(QWidget):
             data.getConfig().setPriority(str(selected), str(value))
             item.setText(1, str(value))
             data.getConfig().write_priority()
+            self.syncEditedPriorities()
 
     @throttle(25)
     def decreaseLoadOrderPriority(self):
@@ -735,6 +737,7 @@ class CustomMainWidget(QWidget):
                     data.getConfig().setPriority(str(selected), str(value))
                     item.setText(1, str(value))
                 data.getConfig().write_priority()
+                self.syncEditedPriorities()
 
     def alertPopupChanged(self):
         '''Triggered when option to alert popup is changed. Saves the change'''
@@ -1013,6 +1016,7 @@ class CustomMainWidget(QWidget):
                     translate("MainWindow", "Set Priority"),
                     translate("MainWindow", "Enter new priority: "),
                     old_priority,
+                    0,
                 )
                 if not ok:
                     return
@@ -1375,27 +1379,48 @@ class CustomMainWidget(QWidget):
         return None
 
     @debounceGui(100)
+    def syncEditedPriorities(self):
+        # Keep the current load-order item and scroll position during keyboard edits.
+        self.syncPackagePriorities(clearMissing=True)
+
+    def syncPackagePriorities(self, *, clearMissing: bool):
+        changed = False
+        for mod in self.model.all():
+            previous = mod.priority
+            mod.checkPriority(clearMissing=clearMissing)
+            if previous != mod.priority:
+                changed = True
+                for row in self.treeWidget.findItems(
+                    mod.name, Qt.MatchFlag.MatchExactly | Qt.MatchFlag.MatchCaseSensitive, 1
+                ):
+                    row.setText(2, mod.priority)
+        if changed:
+            self.model.write()
+
+    @debounceGui(100)
     def refreshLoadOrder(self):
         '''Refreshes right panel list - load order'''
         try:
             selected = self.getSelectedFiles()
-            self.loadOrder.clear()
-            data.getConfig().readPriority()
+            if not data.getConfig().readPriority():
+                return
+            self.syncPackagePriorities(clearMissing=data.getConfig().priorityLastWritten is not None)
             dirs = []
             for data_ in os.listdir(data.getConfig().mods):
                 templist = []
                 templist.append(data_)
                 prt = data.getConfig().getPriority(data_.removeprefix("~"))
-                if prt:
+                if prt and prt.isdecimal():
                     temp = int(prt)
                 else:
-                    temp = 16777215
+                    temp = float("inf")
                 templist.append(temp)
                 dirs.append(templist)
             dirs = sorted(dirs, key=getKey)
+            self.loadOrder.clear()
             for directory in dirs:
                 if isData(directory[0]):
-                    if directory[1] == 16777215:
+                    if directory[1] == float("inf"):
                         res = ""
                     else:
                         res = str(directory[1])
@@ -1403,11 +1428,14 @@ class CustomMainWidget(QWidget):
                     item = CustomTreeWidgetItem(dirlist)
                     item.setTextAlignment(1, Qt.AlignmentFlag.AlignCenter)
                     self.loadOrder.addTopLevelItem(item)
-            for item in selected:
-                rows = self.loadOrder.findItems(item.replace("~", ""), Qt.MatchFlag.MatchEndsWith, 0)
-                if rows:
-                    for row in rows:
-                        row.setSelected(True)
+            for name in selected:
+                flags = Qt.MatchFlag.MatchExactly | Qt.MatchFlag.MatchCaseSensitive
+                rows = self.loadOrder.findItems(name, flags, 0)
+                if not rows:
+                    toggled = name[1:] if name.startswith("~") else "~" + name
+                    rows = self.loadOrder.findItems(toggled, flags, 0)
+                for row in rows:
+                    row.setSelected(True)
         except Exception as err:
             self.output(translate("MainWindow", "Couldn't read or refresh load order: ") + f"{formatUserError(err)}")
             return err
