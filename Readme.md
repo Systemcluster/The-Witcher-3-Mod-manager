@@ -99,7 +99,7 @@ When reporting a problem, include the manager version, game version and store, a
 
 ### Python (Windows, Linux, and macOS)
 
-Dependencies are managed with [PDM](https://pdm-project.org/en/latest/). Python 3.10 to 3.12 is supported.
+Dependencies are managed with [PDM](https://pdm-project.org/en/latest/). Python 3.12 is required.
 
 1. Install PDM using the [recommended installation method](https://pdm-project.org/en/latest/#installation)
 2. Clone the repository
@@ -112,7 +112,7 @@ Use `pdm run` for commands in the project environment. Running Script Merger als
 
 ## Development
 
-Install development tools with `pdm install`. Use `pdm run format` to format the code and `pdm run check` to run formatting, lint, type checks and tests.
+Install development tools with `pdm install` or `uv sync`. Both install PDM in the project environment. Activate it or use `uv run pdm` without a global PDM installation. Use `pdm run format` to format the code and `pdm run check` to run formatting, lint, type checks and tests.
 
 ### Build Release (Windows)
 

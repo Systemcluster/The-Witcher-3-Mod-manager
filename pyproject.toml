@@ -22,7 +22,7 @@ dependencies = [
 ]
 readme = "README.md"
 license = { text = "BSD-2-Clause" }
-requires-python = ">=3.10,<3.13"
+requires-python = ">=3.12,<3.13"
 
 [project.urls]
 Repository = "https://github.com/Systemcluster/The-Witcher-3-Mod-manager.git"
@@ -32,7 +32,7 @@ NexusMods = "https://www.nexusmods.com/witcher3/mods/2678"
 distribution = false
 
 [dependency-groups]
-dev = ["ruff==0.16.9", "mypy", "pyright", "cx-freeze", "lief"]
+dev = ["pdm>=2.29.8", "ruff==0.16.9", "mypy", "pyright", "cx-freeze", "lief"]
 
 [tool.pdm.scripts]
 start = "python -m main"
