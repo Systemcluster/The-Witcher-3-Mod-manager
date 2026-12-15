@@ -3,7 +3,7 @@
 import os
 from dataclasses import dataclass, field
 from filecmp import cmp
-from os import listdir, path
+from os import path
 from shutil import copyfileobj
 from tempfile import TemporaryDirectory
 from time import gmtime, strftime
@@ -97,8 +97,6 @@ class Installer:
             if not data.getConfig().dlc:
                 raise Exception(translate("MainWindow", "DLC folder does not exist and could not be created."))
 
-            installed_mods = listdir(data.getConfig().mods)
-            installed_dlcs = listdir(data.getConfig().dlc)
             keep_disabled = any(not installed.enabled and installed.name == mod.name for installed in self.model.all())
             previous = next((installed for installed in self.model.all() if installed.name == mod.name), None)
             mod.enabled = not keep_disabled
@@ -121,15 +119,21 @@ class Installer:
                             raise FileExistsError(
                                 f"Cannot install '{name}': conflicting status folder '{other_name}' already exists"
                             )
-                    if (modfolder and installed_name in installed_mods) or (dlcfolder and name in installed_dlcs):
+                    if path.lexists(datapath):
                         if not self.confirmOverwrite(
                             name, translate("MainWindow", "Mod") if modfolder else translate("MainWindow", "DLC")
                         ):
                             self.output(translate("MainWindow", "Skipped") + " " + datapath)
                             owned = previous.files if previous and modfolder else previous.dlcs if previous else []
-                            if name not in owned:
-                                entries = mod.files if modfolder else mod.dlcs
-                                entries[:] = [entry for entry in entries if entry != name]
+                            entries = mod.files if modfolder else mod.dlcs
+                            prior = next(
+                                (entry for entry in owned if path.normcase(entry) == path.normcase(name)), None
+                            )
+                            if prior is None:
+                                # Only discard this occurrence; an earlier variant may have been installed.
+                                entries.remove(name)
+                            else:
+                                entries[entries.index(name)] = prior
                             continue
                     if not path.lexists(datapath):
                         created.append((datapath, True))
@@ -160,6 +164,8 @@ class Installer:
                     )
                 self.progress(0.2 + (0.5 / len(directories)) * (index + 1))
 
+            mod.files = list(dict.fromkeys(mod.files))
+            mod.dlcs = list(dict.fromkeys(mod.dlcs))
             for config_file in config_files:
                 directory, name = path.split(config_file)
                 native = nativeFileRelativePath(config_file)
@@ -509,7 +515,7 @@ class Installer:
                 checkInstalledPath(target, modDirectory=True)
                 if any(
                     other.name != mod.name
-                    and name in (other.dlcs if is_dlc else other.files)
+                    and path.normcase(name) in map(path.normcase, other.dlcs if is_dlc else other.files)
                     and (is_dlc or other.enabled == (installed == name))
                     for other in self.model.all()
                 ):

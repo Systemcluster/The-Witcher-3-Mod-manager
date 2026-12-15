@@ -451,6 +451,18 @@ class InstalledFileSafetyTests(unittest.TestCase):
         model.add.assert_not_called()
         self.assertEqual(mod.files, [])
 
+    def test_case_only_directory_difference_still_prompts_on_case_insensitive_filesystems(self):
+        existing = self.populated(self.game / "Mods/modExample/content")
+        if not (self.game / "Mods/modEXAMPLE").exists():
+            self.skipTest("Case-sensitive filesystem")
+        source = self.root / "Package"
+        self.populated(source / "modEXAMPLE/content")
+        (existing / "asset").write_text("original")
+        with patch("src.core.installer.MessageOverwrite", return_value=QMessageBox.StandardButton.No) as prompt:
+            self.assertEqual(Installer(Model(ignorelock=True)).installMod(str(source)), (True, 0, 0))
+            prompt.assert_called_once()
+        self.assertEqual((existing / "asset").read_text(), "original")
+
     def test_official_expansions_cannot_be_installed_toggled_or_removed(self):
         for name in ("bob", "EP1", "dlc1", "DLC16"):
             with self.subTest(name=name):
@@ -677,7 +689,7 @@ class InstalledFileSafetyTests(unittest.TestCase):
 
     def test_uninstall_disabled_version_does_not_enable_or_remove_newer_owned_folders(self):
         old = Mod(_name='Old', files=['modExample'], dlcs=['dlcExample'], enabled=False)
-        new = Mod(_name='New', files=['modExample'], dlcs=['dlcExample'])
+        new = Mod(_name='New', files=[os.path.normcase('modExample')], dlcs=[os.path.normcase('dlcExample')])
         model = Model(ignorelock=True)
         model.add(old.name, old)
         model.add(new.name, new)

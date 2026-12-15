@@ -543,6 +543,22 @@ class FullPipelineTests(unittest.TestCase):
             self.assertFalse((root / "programs/mods/mod-direct").exists())
             self.assertTrue((root / "programs/mods/~mod-direct/content/blob0.bundle").is_file())
 
+    def test_declining_second_variant_keeps_first_folder_tracked(self):
+        with self.environment() as (root, model, installer):
+            package = root / "Variants"
+            for name in ("First", "Second"):
+                folder = package / name / "modExample/content"
+                folder.mkdir(parents=True)
+                (folder / "data").write_text(name)
+            with patch("src.core.installer.MessageOverwrite", return_value=QMessageBox.StandardButton.No) as prompt:
+                self.assertEqual(installer.installMod(str(package)), (True, 1, 0))
+                prompt.assert_called_once()
+            model.reload()
+            installed = model.get("Variants")
+            self.assertEqual(installed.files, ["modExample"])
+            self.assertTrue(installer.uninstallMod(installed))
+            self.assertFalse((root / "programs/mods/modExample").exists())
+
     def test_declined_overwrite_keeps_package_inventory(self):
         with self.environment() as (root, model, installer):
             package = str(root / "mods" / "mod-direct")
