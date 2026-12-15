@@ -10,7 +10,6 @@ SOURCES         = main.py \
                   src/globals/data.py \
                   src/gui/alerts.py \
                   src/gui/details_dialog.py \
-                  src/gui/file_dialog.py \
                   src/gui/main_widget.py \
                   src/gui/main_window.py \
                   src/gui/tree_widget.py \
