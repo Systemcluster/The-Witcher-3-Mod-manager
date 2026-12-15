@@ -55,7 +55,7 @@ coverage.xml
 *.mo
 *.pot
 *.ts
-!translations/Spanish.ts
+!translations/*.ts
 
 # Django stuff:
 *.log
