@@ -376,6 +376,20 @@ class FullPipelineTests(unittest.TestCase):
             self.assertEqual((target / "dinput8.dll.disabled").read_bytes(), b"loader")
             self.assertEqual(list(model.list()), ["first"])
 
+    def test_platform_only_package_reports_manual_installation_without_installing(self):
+        with self.environment() as (root, model, installer):
+            package = root / "PlatformOnly"
+            relative = "bin/config/platform/pc/rendering.ini"
+            source = package / relative
+            source.parent.mkdir(parents=True)
+            source.write_text("[Rendering]\nPlatform=3\n")
+            output: list[str] = []
+            installer.output = output.append
+            self.assertEqual(installer.installMod(str(package)), (False, 0, 1))
+            self.assertTrue(any("Manual installation required" in line and relative in line for line in output))
+            self.assertFalse((root / "programs" / relative).exists())
+            self.assertFalse(model.list())
+
     def test_mixed_graphics_package_reports_omitted_platform_ini(self):
         # Nexus 8448's public archive preview contains both rendering.ini paths and these two XMLs.
         with self.environment() as (root, model, installer):

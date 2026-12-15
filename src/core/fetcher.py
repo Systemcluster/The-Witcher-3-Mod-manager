@@ -57,10 +57,11 @@ def isValidModFolder(modPath: str) -> bool:
             isMenuXmlFile(file) for file in getAllFilesFromDirectory(current_dir)
         ):
             return True
-        if any(isBaseIniFile(current_dir, file) for file in getAllFilesFromDirectory(current_dir)):
-            return True
         if any(
-            nativeFileRelativePath(join(current_dir, file)) or isLooseNativeFile(file)
+            isBaseIniFile(current_dir, file)
+            or isPlatformIniFile(current_dir, file)
+            or nativeFileRelativePath(join(current_dir, file))
+            or isLooseNativeFile(file)
             for file in getAllFilesFromDirectory(current_dir)
         ):
             return True
