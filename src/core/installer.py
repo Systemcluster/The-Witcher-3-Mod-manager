@@ -21,6 +21,7 @@ from src.core.fetcher import (
     isPlatformIniFile,
 )
 from src.core.model import Model
+from src.core.nxm import NexusFile
 from src.domain.mod import Mod
 from src.globals import data
 from src.globals.constants import translate
@@ -50,7 +51,7 @@ class Installer:
     progress: Callable[[float], Any] = lambda _: None
     output: Callable[[str], Any] = lambda _: None
 
-    def installMod(self, modPath: str) -> tuple[bool, int, int]:
+    def installMod(self, modPath: str, nexus: NexusFile | None = None) -> tuple[bool, int, int]:
         '''Installs mod from given path. If given mod is an archive first extracts it'''
 
         gamePath = data.getConfig().game
@@ -88,6 +89,8 @@ class Installer:
             # capture Nexus metadata from the original download name before the
             # mod name setter strips the "-<modid>-<version>-<timestamp>" suffix
             mod.applyNexusFilename(modname)
+            if nexus:
+                mod.modid, mod.version, mod.filetime = nexus.modid, nexus.version, nexus.uploaded
             mod.name = modname
             if not Mod.formatName(mod.name):
                 raise ValueError('Mod name must not be empty')

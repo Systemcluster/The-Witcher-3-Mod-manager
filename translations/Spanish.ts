@@ -1278,6 +1278,16 @@ No se restauran los archivos de los mods ni los archivos XML de menú que falten
         <source>Select Files or Folders</source>
         <translation>Seleccionar archivos o carpetas</translation>
     </message>
+    <message>
+        <location filename="../src/gui/main_widget.py" line="2055"/>
+        <source>Handle Nexus 'Mod Manager Download' Links</source>
+        <translation>Gestionar los enlaces «Mod Manager Download» de Nexus</translation>
+    </message>
+    <message>
+        <location filename="../src/gui/main_widget.py" line="2057"/>
+        <source>Download and install Witcher 3 mods with the button on Nexus Mods</source>
+        <translation>Descarga e instala mods de The Witcher 3 con el botón de Nexus Mods</translation>
+    </message>
 </context>
 <context>
     <name>Nexus</name>
@@ -1355,6 +1365,71 @@ No se restauran los archivos de los mods ni los archivos XML de menú que falten
         <location filename="../src/gui/main_widget.py" line="916"/>
         <source>Update check stopped</source>
         <translation>Comprobación de actualizaciones interrumpida</translation>
+    </message>
+    <message>
+        <location filename="../main.py" line="148"/>
+        <source>This Nexus link is for another game and no other mod manager handles it.</source>
+        <translation>Este enlace de Nexus es de otro juego y ningún otro gestor de mods se encarga de él.</translation>
+    </message>
+    <message>
+        <location filename="../src/core/nxm.py" line="77"/>
+        <source>This file is not a zip, rar or 7z archive. Download and install it manually.</source>
+        <translation>Este archivo no es zip, rar ni 7z. Descárgalo e instálalo manualmente.</translation>
+    </message>
+    <message>
+        <location filename="../src/core/nxm.py" line="93"/>
+        <source>Nexus rejected the download link. It may have expired or belong to a different account than the API key. Click 'Mod Manager Download' again.</source>
+        <translation>Nexus ha rechazado el enlace de descarga. Puede que haya caducado o que sea de una cuenta distinta a la de la clave de API. Vuelve a pulsar «Mod Manager Download».</translation>
+    </message>
+    <message>
+        <location filename="../src/core/nxm.py" line="166"/>
+        <source>The download was interrupted. Try again.</source>
+        <translation>La descarga se ha interrumpido. Vuelve a intentarlo.</translation>
+    </message>
+    <message>
+        <location filename="../src/core/nxm.py" line="179"/>
+        <source>Could not save the download:</source>
+        <translation>No se pudo guardar la descarga:</translation>
+    </message>
+    <message>
+        <location filename="../src/gui/main_widget.py" line="999"/>
+        <source>'Mod Manager Download' links for The Witcher 3 now open here.</source>
+        <translation>Los enlaces «Mod Manager Download» de The Witcher 3 ahora se abren aquí.</translation>
+    </message>
+    <message>
+        <location filename="../src/gui/main_widget.py" line="1001"/>
+        <source>Links for other games are passed to the previous mod manager.</source>
+        <translation>Los enlaces de otros juegos se pasan al gestor de mods anterior.</translation>
+    </message>
+    <message>
+        <location filename="../src/gui/main_widget.py" line="1004"/>
+        <source>'Mod Manager Download' links are no longer handled here.</source>
+        <translation>Los enlaces «Mod Manager Download» ya no se gestionan aquí.</translation>
+    </message>
+    <message>
+        <location filename="../src/gui/main_widget.py" line="1018"/>
+        <source>This Nexus link is not a Witcher 3 mod file.</source>
+        <translation>Este enlace de Nexus no es un archivo de un mod de The Witcher 3.</translation>
+    </message>
+    <message>
+        <location filename="../src/gui/main_widget.py" line="1021"/>
+        <source>This file is already being downloaded.</source>
+        <translation>Este archivo ya se está descargando.</translation>
+    </message>
+    <message>
+        <location filename="../src/gui/main_widget.py" line="1062"/>
+        <source>Downloading</source>
+        <translation>Descargando</translation>
+    </message>
+    <message>
+        <location filename="../src/gui/main_widget.py" line="1082"/>
+        <source>Download failed:</source>
+        <translation>Error en la descarga:</translation>
+    </message>
+    <message>
+        <location filename="../src/gui/main_widget.py" line="1106"/>
+        <source>The downloaded archive was kept for manual installation:</source>
+        <translation>El archivo descargado se ha conservado para instalarlo manualmente:</translation>
     </message>
 </context>
 </TS>

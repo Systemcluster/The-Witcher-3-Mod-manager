@@ -6,7 +6,9 @@ import shlex
 import subprocess
 from collections.abc import Callable
 from os import path
+from shutil import move
 from sys import platform
+from tempfile import TemporaryDirectory
 
 from PySide6.QtCore import (
     QByteArray,
@@ -15,14 +17,17 @@ from PySide6.QtCore import (
     QRect,
     QSignalBlocker,
     QSize,
+    QStandardPaths,
     Qt,
     QThread,
+    QTimer,
     Signal,
     Slot,
 )
 from PySide6.QtGui import QAction, QActionGroup, QCursor, QIcon, QResizeEvent
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QApplication,
     QFileIconProvider,
     QHBoxLayout,
     QHeaderView,
@@ -48,6 +53,7 @@ from watchdog.observers import Observer
 
 from src.core.installer import Installer
 from src.core.model import Model
+from src.core.nxm import NexusFile, NxmDownloadWorker, NxmLink
 from src.core.updater import UpdateCheckWorker
 from src.globals import data
 from src.globals.constants import TITLE, URL_GIT, URL_NEXUS_API_KEY, URL_WEB, translate
@@ -59,6 +65,7 @@ from src.gui.alerts import (
 from src.gui.details_dialog import DetailsDialog
 from src.gui.themes import get_dark_palette, get_light_palette, get_system_palette
 from src.gui.tree_widget import CustomTreeWidgetItem
+from src.util import nxm_handler
 from src.util.util import (
     debounceGui,
     formatUserError,
@@ -126,16 +133,21 @@ class CustomMainWidget(QWidget):
         self.manualCheck = False
         self.updateIcon = self.style().standardIcon(QStyle.StandardPixmap.SP_MessageBoxWarning)
 
+        # Nexus "Mod Manager Download" state
+        self.nxmQueue: list[NxmLink] = []
+        self.nxmActive: NxmLink | None = None
+        self.nxmWorker: NxmDownloadWorker | None = None
+        self.nxmDirectory: TemporaryDirectory | None = None
+
         self.modsSettingsWatcher = ModsSettingsWatcher()
         # connect to a method so the refresh always runs on the GUI thread
         self.modsSettingsWatcher.refresh.connect(self.onModsSettingsChanged)
-        from PySide6.QtWidgets import QApplication
-
         app = QApplication.instance()
         if app is None:
             raise RuntimeError("Application has not been initialized")
         app.aboutToQuit.connect(self.modsSettingsWatcher.stop)
         app.aboutToQuit.connect(self.stopUpdateCheck)
+        app.aboutToQuit.connect(self.stopNxmDownload)
 
         self.setupMainWindow()
         self.setupUI()
@@ -162,6 +174,8 @@ class CustomMainWidget(QWidget):
         self.actionAlert_to_run_Script_Merger.setChecked(data.getConfig().allowpopups == "1")
         self.actionUseNativeFileDialogs.setChecked(data.getConfig().get("SETTINGS", "usenativedialog", "1") == "1")
         self.actionCheckForUpdates.setChecked(data.getConfig().checkforupdates == "1")
+        self.actionHandleNxmLinks.setChecked(nxm_handler.isRegistered())
+        self.actionHandleNxmLinks.setVisible(nxm_handler.SUPPORTED)
 
         self.maybeAutoCheckUpdates()
 
@@ -366,6 +380,7 @@ class CustomMainWidget(QWidget):
         self.actionUseNativeFileDialogs.triggered.connect(self.nativeFileDialogsChanged)
         self.actionCheckForUpdates.triggered.connect(self.checkForUpdatesChanged)
         self.actionSetNexusApiKey.triggered.connect(self.setNexusApiKey)
+        self.actionHandleNxmLinks.triggered.connect(self.handleNxmLinksChanged)
         self.actionCheckUpdatesNow.triggered.connect(lambda: self.startUpdateCheck(manual=True))
         self.actionOpenNexusPage.triggered.connect(self.openNexusPage)
         self.actionSetNexusModId.triggered.connect(self.setNexusModId)
@@ -973,6 +988,123 @@ class CustomMainWidget(QWidget):
             self.model.write()
             self.refreshUpdateIcons()
 
+    # --- Nexus "Mod Manager Download" links ---
+
+    def handleNxmLinksChanged(self):
+        '''Starts or stops handling the nxm links of the Nexus website'''
+        enabled = self.actionHandleNxmLinks.isChecked()
+        try:
+            if enabled:
+                nxm_handler.register()
+                self.output(translate("Nexus", "'Mod Manager Download' links for The Witcher 3 now open here."))
+                if nxm_handler.previousHandler():
+                    self.output(translate("Nexus", "Links for other games are passed to the previous mod manager."))
+            else:
+                nxm_handler.unregister()
+                self.output(translate("Nexus", "'Mod Manager Download' links are no longer handled here."))
+        except OSError as error:
+            self.output(formatUserError(error))
+        self.actionHandleNxmLinks.setChecked(nxm_handler.isRegistered())
+
+    def openNxmLink(self, url: str) -> None:
+        '''Queues the file of a Nexus link for download and installation'''
+        window = self.mainWindow
+        window.setWindowState(window.windowState() & ~Qt.WindowState.WindowMinimized)
+        window.raise_()
+        window.activateWindow()
+        try:
+            link = NxmLink.parse(url)
+        except ValueError:
+            self.output(translate("Nexus", "This Nexus link is not a Witcher 3 mod file."))
+            return
+        if link == self.nxmActive or link in self.nxmQueue:
+            self.output(translate("Nexus", "This file is already being downloaded."))
+            return
+        self.nxmQueue.append(link)
+        self.startNxmDownload()
+
+    def startNxmDownload(self) -> None:
+        '''Starts the next queued download unless one is being downloaded or installed'''
+        if self.nxmActive is not None or not self.nxmQueue:
+            return
+        self.nxmActive = self.nxmQueue.pop(0)
+        if not data.getConfig().nexusapikey:
+            self.setNexusApiKey()
+        apikey = data.getConfig().nexusapikey
+        if not apikey:
+            self.nxmActive = None
+            self.nxmQueue.clear()
+            self.output(translate("MainWindow", "No Nexus API key set. Set one from Settings > Mod Updates."))
+            return
+        try:
+            self.nxmDirectory = TemporaryDirectory(prefix="tw3mm-nxm-", ignore_cleanup_errors=True)
+        except OSError as error:
+            self.nxmActive = None
+            self.output(formatUserError(error))
+            return
+        self.nxmWorker = NxmDownloadWorker(self.nxmActive, apikey, self.nxmDirectory.name, self)
+        self.nxmWorker.named.connect(self.onNxmDownloadNamed)
+        self.nxmWorker.progress.connect(self.onNxmDownloadProgress)
+        self.nxmWorker.finished.connect(self.onNxmDownloadDone)
+        self.nxmWorker.start()
+
+    def stopNxmDownload(self) -> None:
+        '''Cancels the running download and waits for the worker to finish'''
+        self.nxmQueue.clear()
+        if self.nxmWorker is not None:
+            self.nxmWorker.cancel()
+            self.nxmWorker.wait()
+        if self.nxmDirectory is not None:
+            self.nxmDirectory.cleanup()
+
+    @Slot(str)
+    def onNxmDownloadNamed(self, name: str) -> None:
+        self.output(translate("Nexus", "Downloading") + " " + name)
+
+    @Slot(float)
+    def onNxmDownloadProgress(self, progress: float) -> None:
+        self.setProgress(100 * progress)
+
+    @Slot()
+    def onNxmDownloadDone(self) -> None:
+        '''Installs the downloaded file and continues with the next one'''
+        worker = self.nxmWorker
+        if worker is None or worker.cancelled.is_set():
+            return
+        # An open dialog may belong to another installation. Never start a second one inside it.
+        if worker.file and QApplication.activeModalWidget() is not None:
+            QTimer.singleShot(500, self, self.onNxmDownloadDone)
+            return
+        self.nxmWorker = None
+        worker.deleteLater()
+        self.setProgress(0)
+        if worker.file is None:
+            self.output(translate("Nexus", "Download failed:") + " " + worker.error)
+        elif not self.installModFiles([worker.file.path], worker.file):
+            self.keepNxmArchive(worker.file.path)
+        if self.nxmDirectory is not None:
+            self.nxmDirectory.cleanup()
+            self.nxmDirectory = None
+        self.nxmActive = None
+        self.startNxmDownload()
+
+    def keepNxmArchive(self, archive: str) -> None:
+        '''Keeps an archive that needs manual steps in the downloads folder'''
+        directory = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.DownloadLocation)
+        stem, extension = path.splitext(path.basename(archive))
+        target = path.join(directory, stem + extension)
+        number = 1
+        while path.lexists(target):
+            target = path.join(directory, f"{stem} ({number}){extension}")
+            number += 1
+        try:
+            os.makedirs(directory, exist_ok=True)
+            move(archive, target)
+        except OSError as error:
+            self.output(formatUserError(error))
+            return
+        self.output(translate("Nexus", "The downloaded archive was kept for manual installation:") + " " + target)
+
     def changeLanguage(self, language):
         '''Triggered when language is changed. Saves the change and restarts the program'''
         data.getConfig().language = str(language)
@@ -1086,8 +1218,8 @@ class CustomMainWidget(QWidget):
         file = getFile(self, data.getConfig().lastpath or "", "*.zip *.rar *.7z")
         self.installModFiles(file)
 
-    def installModFiles(self, file):
-        '''Installs passed list of mods'''
+    def installModFiles(self, file, nexus: NexusFile | None = None) -> bool:
+        '''Installs passed list of mods. Returns whether nothing is left to do manually'''
         successCount = 0
         errorCount = 0
         incompleteCount = 0
@@ -1101,7 +1233,7 @@ class CustomMainWidget(QWidget):
                     progressEnd = 100 * (progress + 1) / progressMax
                     progressCur = progressEnd - progressStart
                     installer.progress = lambda p: self.setProgress(progressStart + progressCur * p)
-                    result, count, incomplete = installer.installMod(mod)
+                    result, count, incomplete = installer.installMod(mod, nexus)
                     if result:
                         successCount += count
                     else:
@@ -1110,8 +1242,9 @@ class CustomMainWidget(QWidget):
                         incompleteCount += 1
                     progress += 1
                     self.setProgress(100 * progress / progressMax)
-                lastpath, _ = path.split(file[0])
-                data.getConfig().lastpath = lastpath
+                if nexus is None:
+                    lastpath, _ = path.split(file[0])
+                    data.getConfig().lastpath = lastpath
                 self.refreshList()
                 if incompleteCount:
                     MessageAlertIncompleteInstallation()
@@ -1134,6 +1267,7 @@ class CustomMainWidget(QWidget):
             + ")"
             + (f" ({incompleteCount} " + translate("MainWindow", "incomplete") + ")" if incompleteCount else "")
         )
+        return not errorCount and not incompleteCount
 
     def uninstallMods(self):
         '''Uninstalls selected mods'''
@@ -1697,6 +1831,10 @@ class CustomMainWidget(QWidget):
         self.actionCheckForUpdates.setCheckable(True)
         self.actionCheckForUpdates.setObjectName("actionCheckForUpdates")
 
+        self.actionHandleNxmLinks = QAction(self.mainWindow)
+        self.actionHandleNxmLinks.setCheckable(True)
+        self.actionHandleNxmLinks.setObjectName("actionHandleNxmLinks")
+
         self.actionSetNexusApiKey = QAction(self.mainWindow)
         self.actionSetNexusApiKey.setObjectName("actionSetNexusApiKey")
 
@@ -1843,6 +1981,8 @@ class CustomMainWidget(QWidget):
         self.menuSettings.addAction(self.menuSelect_Language.menuAction())
         self.menuSettings.addAction(self.menuConfigure_Settings.menuAction())
         self.menuSettings.addAction(self.menuMod_Updates.menuAction())
+        self.menuSettings.addSeparator()
+        self.menuSettings.addAction(self.actionHandleNxmLinks)
 
     def translateUi(self):
         self.mainWindow.setWindowTitle(translate("MainWindow", TITLE))
@@ -1911,6 +2051,10 @@ class CustomMainWidget(QWidget):
         self.actionCheckUpdatesNow.setText(translate("MainWindow", "Check for Updates Now"))
         self.actionCheckUpdatesNow.setToolTip(
             translate("MainWindow", "Check all installed Nexus mods for updates right now")
+        )
+        self.actionHandleNxmLinks.setText(translate("MainWindow", "Handle Nexus 'Mod Manager Download' Links"))
+        self.actionHandleNxmLinks.setToolTip(
+            translate("MainWindow", "Download and install Witcher 3 mods with the button on Nexus Mods")
         )
         self.actionSetNexusApiKey.setText(translate("MainWindow", "Set Nexus API Key..."))
         self.actionSetNexusApiKey.setToolTip(

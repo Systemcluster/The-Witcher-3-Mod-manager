@@ -8,6 +8,7 @@ import urllib.error
 import urllib.request
 from dataclasses import dataclass
 from threading import Event
+from typing import Any
 
 from PySide6.QtCore import QThread, Signal
 
@@ -20,7 +21,7 @@ REQUEST_ERRORS = (OSError, ValueError, http.client.HTTPException)
 MODS_URL = f"{NEXUS_API_BASE}/games/{NEXUS_GAME_DOMAIN}/mods"
 
 
-def _request(url: str, apikey: str) -> tuple[dict, dict]:
+def _request(url: str, apikey: str, expected: type = dict) -> tuple[Any, dict]:
     '''Perform one authenticated GET using the system trust store.'''
     request = urllib.request.Request(url, method="GET")
     request.add_unredirected_header("apikey", apikey)
@@ -31,8 +32,8 @@ def _request(url: str, apikey: str) -> tuple[dict, dict]:
     with urllib.request.urlopen(request, timeout=REQUEST_TIMEOUT, context=ssl.create_default_context()) as response:
         payload = json.loads(response.read().decode("utf-8"))
         headers = {key.lower(): value for key, value in response.getheaders()}
-    if not isinstance(payload, dict):
-        raise ValueError("Expected a JSON object")
+    if not isinstance(payload, expected):
+        raise ValueError(f"Expected a JSON {expected.__name__}")
     return payload, headers
 
 

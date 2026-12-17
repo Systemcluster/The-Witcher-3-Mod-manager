@@ -3,6 +3,7 @@ SOURCES         = main.py \
                   src/core/fetcher.py \
                   src/core/installer.py \
                   src/core/model.py \
+                  src/core/nxm.py \
                   src/core/updater.py \
                   src/domain/key.py \
                   src/domain/mod.py \
