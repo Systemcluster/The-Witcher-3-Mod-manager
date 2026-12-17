@@ -48,6 +48,14 @@ Official expansion folders (`bob`, `ep1`, and `dlc1` through `dlc16`) are not ma
 
 INI files under `bin/config/platform/pc` still require manual installation. Packages containing these files are reported as incomplete, with the omitted paths listed in the output log.
 
+### Nexus "Mod Manager Download" Button (Windows)
+
+Enable **Settings > Handle Nexus 'Mod Manager Download' Links** to download and install Witcher 3 mods with the button on their Nexus Mods page. A personal Nexus API key of the same account is required; the manager asks for it when it isn't set. The button works with and without Premium.
+
+Links for other games are passed to the mod manager that handled them before, such as Vortex or Mod Organizer 2. Disabling the option restores that manager. If another manager takes over the links later, enable the option again. Also enable it again after moving the manager to a different directory.
+
+Archives are deleted after a complete installation. Archives that need manual steps are kept in the Downloads folder.
+
 ### ASI and ReShade Mods
 
 Packages with explicit `bin/x64` or `bin/x64_dx12` paths are supported, including ASI plugins, DLL loaders, ReShade add-ons (`.addon64`), presets, shaders, textures and companion data files. Their directory layout is preserved, and native files are listed in the mod's details and name tooltip. Native-only packages appear in the installed-mod list too.

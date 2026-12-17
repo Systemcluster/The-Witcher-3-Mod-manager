@@ -4,7 +4,7 @@ import sys
 import tempfile
 import traceback
 from argparse import ArgumentParser
-from os import environ
+from os import chdir, environ
 
 
 def logStartupFailure(details: str) -> str | None:
@@ -29,18 +29,23 @@ def logStartupFailure(details: str) -> str | None:
 
 if __name__ == "__main__":
     try:
+        from PySide6.QtCore import QTimer
         from PySide6.QtWidgets import QApplication, QMessageBox
 
         from src.configuration.config import Configuration
         from src.core.model import Model
+        from src.core.nxm import nxmGame
         from src.globals import data
+        from src.globals.constants import NEXUS_GAME_DOMAIN, TITLE, translate
         from src.gui.alerts import MessageAlertOtherInstance, MessageInitializationFailed
         from src.gui.main_widget import CustomMainWidget
         from src.gui.main_window import CustomMainWindow
         from src.gui.themes import get_dark_palette, get_light_palette, get_system_palette
+        from src.util.nxm_handler import NxmLinkServer, forwardLink, sendToRunningInstance
         from src.util.util import (
             formatUserError,
             getIcon,
+            getProgramRootFolder,
             getVersionString,
             reconfigureGamePath,
             translateToChosenLanguage,
@@ -68,6 +73,7 @@ if __name__ == "__main__":
         documentsPath: str = ''
         gamePath: str = ''
         configPath: str = ''
+        nxmLink: str = ''
         try:
             parser = ArgumentParser(description=getVersionString())
             parser.add_argument(
@@ -92,6 +98,9 @@ if __name__ == "__main__":
             )
             dirs.add_argument("-g", "--game", dest="game", type=str, default="", help="override the game path")
             dirs.add_argument("-c", "--config", dest="config", type=str, default="", help="override the config path")
+            parser.add_argument(
+                "--nxm", dest="nxm", type=str, default="", help="download and install the mod of a Nexus nxm:// link"
+            )
             args = parser.parse_args()
             data.debug = args.debug
             if args.version:
@@ -100,10 +109,22 @@ if __name__ == "__main__":
             documentsPath = args.userdocuments
             gamePath = args.game
             configPath = args.config
+            nxmLink = args.nxm
         except Exception as e:
             print(str(e))
 
+        if nxmLink:
+            # restarting the program must not download the file again
+            sys.argv = [arg for arg in sys.argv if arg != "--nxm" and nxmLink not in arg]
+            # browsers start the program in their own directory, portable configuration is next to the executable
+            chdir(getProgramRootFolder())
+            game = nxmGame(nxmLink)
+            if game and game != NEXUS_GAME_DOMAIN and forwardLink(nxmLink):
+                sys.exit()
+
         data.app = QApplication(sys.argv)
+        if nxmLink and nxmGame(nxmLink) == NEXUS_GAME_DOMAIN and sendToRunningInstance(nxmLink):
+            sys.exit()
         data.config = Configuration(documentsPath, gamePath, configPath)
 
         data.app.setStyle("Fusion")
@@ -119,6 +140,18 @@ if __name__ == "__main__":
             data.app.setPalette(get_system_palette())
 
         translateToChosenLanguage()
+
+        if nxmLink and nxmGame(nxmLink) != NEXUS_GAME_DOMAIN:
+            QMessageBox.warning(
+                None,
+                TITLE,
+                translate("Nexus", "This Nexus link is for another game and no other mod manager handles it."),
+            )
+            sys.exit(1)
+
+        # receive links of later launches while starting up
+        linkServer = NxmLinkServer()
+        linkServer.listen()
 
         if not Configuration.getCorrectGamePath(data.config.gameexe):
             if not reconfigureGamePath():
@@ -143,8 +176,12 @@ if __name__ == "__main__":
         data.app.setWindowIcon(getIcon("w3a.ico"))
 
         mainWindow.show()
+        linkServer.setReceiver(mainWidget.openNxmLink)
+        if nxmLink:
+            QTimer.singleShot(0, mainWidget, lambda: mainWidget.openNxmLink(nxmLink))
 
         ret = data.app.exec()
+        linkServer.close()
         data.config.saveWindowSettings(mainWidget, mainWindow)
         data.config.write_priority().join()
         data.config.write_config().join()
